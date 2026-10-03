@@ -33,6 +33,31 @@ not mocked — so risk scores respond meaningfully to whatever the detector retu
    fastest way to test endpoints and see exact request/response shapes for the
    frontend team to match.
 
+## Setting up Supabase Storage (for uploaded X-ray images)
+
+Uploaded X-rays are stored in a Supabase Storage bucket, not on local disk.
+
+1. In your Supabase project, go to **Storage** and create a new bucket named
+   `xray-scans` (or any name — just set `SUPABASE_STORAGE_BUCKET` to match).
+2. Make the bucket **public** (simplest option, used by `get_public_url()` in
+   `storage_service.py`), or keep it private and switch that function to
+   `create_signed_url()` instead if you need access control.
+3. In **Project Settings -> API**, copy the **Project URL** and the
+   **service_role key** (not the anon/public key — this runs server-side and
+   needs upload permission).
+4. Add these to your `.env`:
+   ```
+   SUPABASE_URL=https://your-project-ref.supabase.co
+   SUPABASE_SERVICE_KEY=your-service-role-key
+   SUPABASE_STORAGE_BUCKET=xray-scans
+   ```
+
+**Fallback behavior:** if `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` are left empty,
+uploads automatically fall back to saving on local disk under `./uploads` (the
+original behavior) so the app still works before Storage is configured. Nothing
+else needs to change — `upload_scan` in `scans.py` doesn't care which path it
+gets back.
+
 ## Swapping in the real YOLOv8 model later
 
 Only one file needs to change: `app/services/detection_service.py`.

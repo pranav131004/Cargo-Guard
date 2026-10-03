@@ -5,13 +5,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.deps import get_current_officer
 from app.database import get_db
 from app.models.models import Detection, Officer, RiskAssessment, Scan, Shipment
 from app.schemas.schemas import AnalysisResult
 from app.services.detection_service import run_detection
 from app.services.risk_engine import assess_risk
+from app.services.storage_service import upload_file
 
 router = APIRouter(prefix="/scans", tags=["scans"])
 
@@ -32,17 +32,15 @@ async def upload_scan(
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found")
 
-    # Save uploaded image to disk
-    os.makedirs(settings.upload_dir, exist_ok=True)
+    # Upload image to Supabase Storage instead of local disk
     ext = os.path.splitext(image.filename or "")[1] or ".jpg"
     filename = f"{uuid.uuid4()}{ext}"
-    file_path = os.path.join(settings.upload_dir, filename)
-    with open(file_path, "wb") as f:
-        f.write(await image.read())
+    image_bytes = await image.read()
+    storage_path = upload_file(image_bytes, filename, content_type=image.content_type or "image/jpeg")
 
     scan = Scan(
         shipment_id=shipment.id,
-        image_path=file_path,
+        image_path=storage_path,
         uploaded_by=current_officer.id,
         status="processing",
     )
@@ -50,8 +48,12 @@ async def upload_scan(
     db.commit()
     db.refresh(scan)
 
-    # Run detection (mocked until YOLOv8 model is trained — see detection_service.py)
-    raw_detections = run_detection(file_path)
+    # Run detection (mocked until YOLOv8 model is trained — see detection_service.py).
+    # NOTE: once real YOLOv8 inference replaces the mock, it will need the
+    # actual image bytes/pixels, not just this storage path string — either
+    # download the file from Supabase Storage first, or pass `image_bytes`
+    # (captured above) directly into run_detection() instead.
+    raw_detections = run_detection(storage_path)
 
     detection_rows = []
     for d in raw_detections:
