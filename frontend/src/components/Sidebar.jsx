@@ -1,70 +1,77 @@
+import { NavLink } from "react-router-dom";
 import {
-  LayoutDashboard,
-  ScanSearch,
+  ShieldCheck,
+  Home,
+  Search,
   History,
-  CircleHelp,
-  Settings,
+  HelpCircle,
+  Container,
 } from "lucide-react";
 
+const navItems = [
+  { label: "Dashboard", icon: Home, to: "/" },
+  { label: "Analyze", icon: Search, to: "/analyze" },
+  { label: "History", icon: History, to: "/history" },
+  { label: "Help", icon: HelpCircle, to: "/help" },
+];
+
 function Sidebar() {
-  const menuItems = [
-    {
-      name: "Dashboard",
-      icon: LayoutDashboard,
-      path: "/dashboard",
-    },
-    {
-      name: "Analyze X-Ray",
-      icon: ScanSearch,
-      path: "/analyze",
-    },
-    {
-      name: "History",
-      icon: History,
-      path: "/history",
-    },
-    {
-      name: "Help",
-      icon: CircleHelp,
-      path: "/help",
-    },
-  ];
-
   return (
-    <aside className="w-64 min-h-[calc(100vh-4rem)] border-r border-slate-200 bg-white flex flex-col">
-      <nav className="flex-1 p-4">
-        <p className="px-3 mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Navigation
-        </p>
+    <aside className="flex h-full w-64 shrink-0 flex-col justify-between bg-[#0B2545] text-white">
+      <div>
+        {/* BRAND */}
+        <div className="flex items-center gap-3 px-6 py-6">
+          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/30">
+            <ShieldCheck size={24} />
+          </div>
+          <div>
+            <p className="text-lg font-bold leading-tight text-white">CargoGuard</p>
+            <p className="text-xs leading-tight text-blue-200/70">
+              Secure Borders
+              <br />
+              Safer Tomorrow
+            </p>
+          </div>
+        </div>
 
-        <div className="space-y-1">
-          {menuItems.map((item) => {
+        {/* NAV */}
+        <nav className="mt-2 flex flex-col gap-1 px-4">
+          {navItems.map((item) => {
             const Icon = item.icon;
-
             return (
-              <button
-                key={item.name}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition"
+              <NavLink
+                key={item.label}
+                to={item.to}
+                end={item.to === "/"}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+                    isActive
+                      ? "bg-blue-600 text-white shadow-sm"
+                      : "text-blue-100/80 hover:bg-white/5 hover:text-white"
+                  }`
+                }
               >
-                <Icon className="w-5 h-5" />
-                <span>{item.name}</span>
-              </button>
+                <Icon size={18} />
+                {item.label}
+              </NavLink>
             );
           })}
-        </div>
-      </nav>
+        </nav>
+      </div>
 
-      <div className="p-4 border-t border-slate-200">
-        <button className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 transition">
-          <Settings className="w-5 h-5" />
-          <span>Settings</span>
-        </button>
-
-        <div className="mt-4 px-3">
-          <p className="text-xs text-slate-400">
-            CargoGuard v1.0
-          </p>
-        </div>
+      {/* FOOTER */}
+      <div className="relative overflow-hidden px-6 pb-8 pt-6">
+        <Container
+          size={140}
+          className="pointer-events-none absolute -bottom-6 -left-6 text-white/5"
+        />
+        <p className="relative text-sm font-medium leading-snug text-blue-100/70">
+          AI Powered
+          <br />
+          Customs Inspection
+          <br />
+          for a Safer World
+        </p>
       </div>
     </aside>
   );

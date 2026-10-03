@@ -1,37 +1,39 @@
-import { Bell, Shield } from "lucide-react";
+import { useState } from "react";
+import { Users, ChevronDown, LogOut } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
 
 function Navbar() {
+  const { officer, logout } = useAuth();
+  const [open, setOpen] = useState(false);
+
   return (
-    <header className="h-16 border-b border-slate-200 bg-white px-6 flex items-center justify-between">
-      <div className="flex items-center gap-3">
-        <div className="w-9 h-9 rounded-lg bg-slate-900 flex items-center justify-center">
-          <Shield className="w-5 h-5 text-white" />
+    <div className="relative flex items-center justify-end gap-3 border-b border-slate-200 bg-white px-8 py-3">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-3"
+      >
+        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white">
+          <Users size={16} />
         </div>
+        <span className="text-sm font-semibold text-slate-700">
+          {officer?.full_name || "Customs Officer"}
+        </span>
+        <ChevronDown size={16} className="text-slate-400" />
+      </button>
 
-        <div>
-          <h1 className="text-lg font-bold text-slate-900">
-            CargoGuard
-          </h1>
-          <p className="text-xs text-slate-500">
-            X-Ray Intelligence System
-          </p>
+      {open && (
+        <div className="absolute right-8 top-14 z-10 w-44 rounded-xl border border-slate-200 bg-white py-2 shadow-lg">
+          <div className="px-4 py-2 text-xs text-slate-400">{officer?.email}</div>
+          <button
+            onClick={logout}
+            className="flex w-full items-center gap-2 px-4 py-2 text-sm font-medium text-red-600 hover:bg-red-50"
+          >
+            <LogOut size={16} />
+            Log out
+          </button>
         </div>
-      </div>
-
-      <div className="flex items-center gap-4">
-        <button className="relative p-2 rounded-lg hover:bg-slate-100">
-          <Bell className="w-5 h-5 text-slate-600" />
-
-          <span className="absolute top-1 right-1 w-2 h-2 bg-red-500 rounded-full" />
-        </button>
-
-        <div className="w-9 h-9 rounded-full bg-slate-200 flex items-center justify-center">
-          <span className="text-sm font-semibold text-slate-700">
-            PG
-          </span>
-        </div>
-      </div>
-    </header>
+      )}
+    </div>
   );
 }
 

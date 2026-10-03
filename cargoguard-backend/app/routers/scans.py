@@ -1,0 +1,114 @@
+import os
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.deps import get_current_officer
+from app.database import get_db
+from app.models.models import Detection, Officer, RiskAssessment, Scan, Shipment
+from app.schemas.schemas import AnalysisResult
+from app.services.detection_service import run_detection
+from app.services.risk_engine import assess_risk
+
+router = APIRouter(prefix="/scans", tags=["scans"])
+
+
+@router.post("/upload", response_model=AnalysisResult, status_code=201)
+async def upload_scan(
+    shipment_id: uuid.UUID = Form(...),
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Uploads an X-ray image for a shipment, runs detection (mocked for now),
+    computes a risk assessment, and returns everything the Analyze.jsx page
+    needs in a single response.
+    """
+    shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
+    if not shipment:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+
+    # Save uploaded image to disk
+    os.makedirs(settings.upload_dir, exist_ok=True)
+    ext = os.path.splitext(image.filename or "")[1] or ".jpg"
+    filename = f"{uuid.uuid4()}{ext}"
+    file_path = os.path.join(settings.upload_dir, filename)
+    with open(file_path, "wb") as f:
+        f.write(await image.read())
+
+    scan = Scan(
+        shipment_id=shipment.id,
+        image_path=file_path,
+        uploaded_by=current_officer.id,
+        status="processing",
+    )
+    db.add(scan)
+    db.commit()
+    db.refresh(scan)
+
+    # Run detection (mocked until YOLOv8 model is trained — see detection_service.py)
+    raw_detections = run_detection(file_path)
+
+    detection_rows = []
+    for d in raw_detections:
+        row = Detection(scan_id=scan.id, **d)
+        db.add(row)
+        detection_rows.append(row)
+
+    # Run risk engine
+    level, score, reasons, inconsistencies = assess_risk(
+        raw_detections, shipment.declared_category, shipment.declared_weight_kg
+    )
+    risk = RiskAssessment(
+        shipment_id=shipment.id,
+        scan_id=scan.id,
+        risk_level=level,
+        risk_score=score,
+        reasons=reasons,
+        inconsistencies=inconsistencies,
+    )
+    db.add(risk)
+
+    scan.status = "completed"
+    scan.processed_at = datetime.utcnow()
+
+    db.commit()
+    db.refresh(scan)
+    db.refresh(risk)
+    for row in detection_rows:
+        db.refresh(row)
+
+    return AnalysisResult(
+        scan=scan,
+        detections=detection_rows,
+        risk_assessment=risk,
+        shipment=shipment,
+    )
+
+
+@router.get("/{scan_id}/results", response_model=AnalysisResult)
+def get_scan_results(
+    scan_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    scan = db.query(Scan).filter(Scan.id == scan_id).first()
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+
+    shipment = db.query(Shipment).filter(Shipment.id == scan.shipment_id).first()
+    detections = db.query(Detection).filter(Detection.scan_id == scan.id).all()
+    risk = (
+        db.query(RiskAssessment)
+        .filter(RiskAssessment.scan_id == scan.id)
+        .order_by(RiskAssessment.created_at.desc())
+        .first()
+    )
+    if not risk:
+        raise HTTPException(status_code=404, detail="Risk assessment not found for this scan")
+
+    return AnalysisResult(scan=scan, detections=detections, risk_assessment=risk, shipment=shipment)

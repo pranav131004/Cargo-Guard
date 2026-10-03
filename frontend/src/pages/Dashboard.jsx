@@ -1,192 +1,153 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, Link } from "react-router-dom";
 import {
   Package,
   ShieldCheck,
   AlertTriangle,
   ShieldAlert,
   Upload,
-  FileText,
-  Image,
   ArrowRight,
-  Clock,
   Users,
-  Home,
-  Search,
-  History,
-  HelpCircle,
-  ChevronDown,
-  Container,
+  Image as ImageIcon,
+  FileText,
+  CheckCircle2,
+  Clock,
 } from "lucide-react";
-
-function Sidebar() {
-  const navItems = [
-    { label: "Dashboard", icon: Home, active: true },
-    { label: "Analyze", icon: Search, active: false },
-    { label: "History", icon: History, active: false },
-    { label: "Help", icon: HelpCircle, active: false },
-  ];
-
-  return (
-    <aside className="flex h-full w-64 shrink-0 flex-col justify-between bg-[#0B2545] text-white">
-      <div>
-        {/* BRAND */}
-        <div className="flex items-center gap-3 px-6 py-6">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/30">
-            <ShieldCheck size={24} />
-          </div>
-          <div>
-            <p className="text-lg font-bold leading-tight text-white">
-              CargoGuard
-            </p>
-            <p className="text-xs leading-tight text-blue-200/70">
-              Secure Borders
-              <br />
-              Safer Tomorrow
-            </p>
-          </div>
-        </div>
-
-        {/* NAV */}
-        <nav className="mt-2 flex flex-col gap-1 px-4">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.label}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition ${
-                  item.active
-                    ? "bg-blue-600 text-white shadow-sm"
-                    : "text-blue-100/80 hover:bg-white/5 hover:text-white"
-                }`}
-              >
-                <Icon size={18} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* FOOTER */}
-      <div className="relative overflow-hidden px-6 pb-8 pt-6">
-        <Container
-          size={140}
-          className="pointer-events-none absolute -bottom-6 -left-6 text-white/5"
-        />
-        <p className="relative text-sm font-medium leading-snug text-blue-100/70">
-          AI Powered
-          <br />
-          Customs Inspection
-          <br />
-          for a Safer World
-        </p>
-      </div>
-    </aside>
-  );
-}
-
-function TopBar() {
-  return (
-    <div className="flex items-center justify-end gap-3 border-b border-slate-200 bg-white px-8 py-3">
-      <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white">
-        <Users size={16} />
-      </div>
-      <span className="text-sm font-semibold text-slate-700">
-        Customs Officer
-      </span>
-      <ChevronDown size={16} className="text-slate-400" />
-    </div>
-  );
-}
+import { getDashboardSummary, getHistory } from "../services/api";
 
 function Dashboard() {
-  const stats = [
-    {
-      title: "Total Inspections",
-      value: "128",
-      subtitle: "Processed today",
-      icon: Package,
-      box: "bg-blue-50 border-blue-100",
-      iconBox: "bg-blue-100 text-blue-700",
-    },
-    {
-      title: "Low Risk",
-      value: "86",
-      subtitle: "GREEN",
-      icon: ShieldCheck,
-      box: "bg-green-50 border-green-100",
-      iconBox: "bg-green-100 text-green-600",
-    },
-    {
-      title: "Review Required",
-      value: "29",
-      subtitle: "YELLOW",
-      icon: AlertTriangle,
-      box: "bg-yellow-50 border-yellow-100",
-      iconBox: "bg-yellow-100 text-yellow-600",
-    },
-    {
-      title: "High Risk",
-      value: "13",
-      subtitle: "RED",
-      icon: ShieldAlert,
-      box: "bg-red-50 border-red-100",
-      iconBox: "bg-red-100 text-red-600",
-    },
-  ];
+  const [summary, setSummary] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(true);
 
-  const inspections = [
-    {
-      id: "CG-1024",
-      shipment: "Cargo Container",
-      detected: "Electronics",
-      risk: "GREEN",
-      status: "Cleared",
-      time: "09 Sep 2026, 10:24",
-    },
-    {
-      id: "CG-1023",
-      shipment: "Baggage",
-      detected: "Unknown Object",
-      risk: "YELLOW",
-      status: "Review",
-      time: "09 Sep 2026, 09:15",
-    },
-    {
-      id: "CG-1022",
-      shipment: "Parcel",
-      detected: "Prohibited Item",
-      risk: "RED",
-      status: "Hold",
-      time: "09 Sep 2026, 08:47",
-    },
-  ];
+  const [inspections, setInspections] = useState([]);
+  const [inspectionsError, setInspectionsError] = useState(null);
+  const [inspectionsLoading, setInspectionsLoading] = useState(true);
+
+  const navigate = useNavigate();
+
+  // Upload state for the "Start New Inspection" card
+  const [xrayFile, setXrayFile] = useState(null);
+  const [invoiceFile, setInvoiceFile] = useState(null);
+  const [refXrayFile, setRefXrayFile] = useState(null);
+
+  const xrayInputRef = useRef(null);
+  const invoiceInputRef = useRef(null);
+  const refXrayInputRef = useRef(null);
+
+  useEffect(() => {
+    getDashboardSummary()
+      .then(setSummary)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+
+    getHistory()
+      .then((data) => {
+        // /history may return a bare array or a wrapped { items / results / history: [...] } object —
+        // handle both, then take the 3 most recent.
+        const list = Array.isArray(data)
+          ? data
+          : data?.items ?? data?.results ?? data?.history ?? [];
+        setInspections(list.slice(0, 3).map(normalizeInspection));
+      })
+      .catch((err) => setInspectionsError(err.message))
+      .finally(() => setInspectionsLoading(false));
+  }, []);
+
+  const handleGoToAnalysis = () => {
+    navigate("/analyze", {
+      state: { xrayFile, invoiceFile, refXrayFile },
+    });
+  };
+
+  const stats = summary
+    ? [
+        {
+          title: "Total Shipments",
+          value: summary.total_shipments,
+          subtitle: "All time",
+          icon: Package,
+          box: "bg-blue-50 border-blue-100",
+          iconBox: "bg-blue-100 text-blue-700",
+        },
+        {
+          title: "Low Risk",
+          value: summary.risk_breakdown.low ?? 0,
+          subtitle: "LOW",
+          icon: ShieldCheck,
+          box: "bg-green-50 border-green-100",
+          iconBox: "bg-green-100 text-green-600",
+        },
+        {
+          title: "Pending Review",
+          value: summary.pending_review_count,
+          subtitle: "PROCESSING",
+          icon: AlertTriangle,
+          box: "bg-yellow-50 border-yellow-100",
+          iconBox: "bg-yellow-100 text-yellow-600",
+        },
+        {
+          title: "High Risk",
+          value: summary.high_risk_count,
+          subtitle: "HIGH / CRITICAL",
+          icon: ShieldAlert,
+          box: "bg-red-50 border-red-100",
+          iconBox: "bg-red-100 text-red-600",
+        },
+      ]
+    : [];
+
+  // Collapsed to 3 tiers: RED combines high + critical from the backend breakdown.
+  const riskTiers = summary
+    ? [
+        {
+          color: "green",
+          label: "GREEN (Low Risk)",
+          sub: "Cleared shipments",
+          count: summary.risk_breakdown.low ?? 0,
+        },
+        {
+          color: "yellow",
+          label: "YELLOW (Review)",
+          sub: "Requires officer review",
+          count: summary.risk_breakdown.medium ?? 0,
+        },
+        {
+          color: "red",
+          label: "RED (High Risk)",
+          sub: "Inspection recommended",
+          count: (summary.risk_breakdown.high ?? 0) + (summary.risk_breakdown.critical ?? 0),
+        },
+      ]
+    : [];
 
   return (
-    <div className="flex h-screen w-full bg-slate-50">
-      <Sidebar />
+    <div>
+      {/* PAGE HEADER */}
+      <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">
+            Customs Officer Dashboard
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 md:text-base">
+            AI-assisted X-ray inspection and risk assessment
+          </p>
+        </div>
+      </div>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-        <TopBar />
+      {loading && <p className="text-sm text-slate-400">Loading dashboard…</p>}
+      {error && (
+        <div className="mb-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
+          Couldn't load dashboard data: {error}
+        </div>
+      )}
 
-        <div className="min-h-full p-4 md:p-6 lg:p-8">
-          {/* PAGE HEADER */}
-          <div className="mb-6 flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900 md:text-3xl">
-                Customs Officer Dashboard
-              </h1>
-
-              <p className="mt-1 text-sm text-slate-500 md:text-base">
-                AI-assisted X-ray inspection and risk assessment
-              </p>
-            </div>
-          </div>
-
+      {summary && (
+        <>
           {/* STAT CARDS */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {stats.map((stat) => {
               const Icon = stat.icon;
-
               return (
                 <div
                   key={stat.title}
@@ -194,22 +155,11 @@ function Dashboard() {
                 >
                   <div className="flex items-center justify-between">
                     <div>
-                      <p className="text-sm font-medium text-slate-600">
-                        {stat.title}
-                      </p>
-
-                      <p className="mt-2 text-3xl font-bold text-slate-900">
-                        {stat.value}
-                      </p>
-
-                      <p className="mt-1 text-xs font-medium text-slate-500">
-                        {stat.subtitle}
-                      </p>
+                      <p className="text-sm font-medium text-slate-600">{stat.title}</p>
+                      <p className="mt-2 text-3xl font-bold text-slate-900">{stat.value}</p>
+                      <p className="mt-1 text-xs font-medium text-slate-500">{stat.subtitle}</p>
                     </div>
-
-                    <div
-                      className={`flex h-12 w-12 items-center justify-center rounded-full ${stat.iconBox}`}
-                    >
+                    <div className={`flex h-12 w-12 items-center justify-center rounded-full ${stat.iconBox}`}>
                       <Icon size={24} />
                     </div>
                   </div>
@@ -226,257 +176,133 @@ function Dashboard() {
                 <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
                   <Upload size={23} />
                 </div>
-
                 <div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Start New Inspection
-                  </h2>
-
+                  <h2 className="text-xl font-bold text-slate-900">Start New Inspection</h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Upload X-ray, invoice/declaration and optional reference
-                    X-ray for multimodal analysis.
+                    Upload X-ray, invoice/declaration and optional reference X-ray for multimodal analysis.
                   </p>
                 </div>
               </div>
 
-              {/* UPLOAD BOXES */}
-              <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3">
-                {/* X-RAY */}
-                <div className="rounded-xl border-2 border-dashed border-slate-200 p-5 text-center transition hover:border-blue-300 hover:bg-blue-50/30">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-                    <Image size={28} />
-                  </div>
-
-                  <h3 className="mt-3 font-semibold text-slate-800">
-                    X-Ray Image
-                  </h3>
-
-                  <p className="mt-1 text-xs font-medium text-blue-600">
-                    Required
-                  </p>
-
-                  <button className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-blue-100 hover:text-blue-700">
-                    <Upload size={16} />
-                    Upload Image
-                  </button>
-                </div>
-
-                {/* INVOICE */}
-                <div className="rounded-xl border-2 border-dashed border-slate-200 p-5 text-center transition hover:border-blue-300 hover:bg-blue-50/30">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-                    <FileText size={28} />
-                  </div>
-
-                  <h3 className="mt-3 font-semibold text-slate-800">
-                    Invoice / Declaration
-                  </h3>
-
-                  <p className="mt-1 text-xs font-medium text-blue-600">
-                    Required
-                  </p>
-
-                  <button className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-blue-100 hover:text-blue-700">
-                    <Upload size={16} />
-                    Upload Document
-                  </button>
-                </div>
-
-                {/* REFERENCE */}
-                <div className="rounded-xl border-2 border-dashed border-slate-200 p-5 text-center transition hover:border-blue-300 hover:bg-blue-50/30">
-                  <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-                    <Image size={28} />
-                  </div>
-
-                  <h3 className="mt-3 font-semibold text-slate-800">
-                    Reference X-Ray
-                  </h3>
-
-                  <p className="mt-1 text-xs text-slate-400">Optional</p>
-
-                  <button className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-slate-100 px-3 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-blue-100 hover:text-blue-700">
-                    <Upload size={16} />
-                    Upload Image
-                  </button>
-                </div>
+              {/* THREE UPLOAD BOXES */}
+              <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <UploadBox
+                  label="X-Ray Image"
+                  requiredLabel="Required"
+                  Icon={ImageIcon}
+                  file={xrayFile}
+                  inputRef={xrayInputRef}
+                  accept="image/*"
+                  onChange={setXrayFile}
+                />
+                <UploadBox
+                  label="Invoice / Declaration"
+                  requiredLabel="Required"
+                  Icon={FileText}
+                  file={invoiceFile}
+                  inputRef={invoiceInputRef}
+                  accept=".pdf,.doc,.docx,image/*"
+                  onChange={setInvoiceFile}
+                  buttonLabel="Upload Document"
+                />
+                <UploadBox
+                  label="Reference X-Ray"
+                  requiredLabel="Optional"
+                  requiredMuted
+                  Icon={ImageIcon}
+                  file={refXrayFile}
+                  inputRef={refXrayInputRef}
+                  accept="image/*"
+                  onChange={setRefXrayFile}
+                />
               </div>
 
-              {/* ANALYSIS BUTTON */}
-              <button className="mt-5 flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800">
+              <button
+                onClick={handleGoToAnalysis}
+                disabled={!xrayFile || !invoiceFile}
+                className="mt-5 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-6 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+              >
                 Go to Analysis
                 <ArrowRight size={18} />
               </button>
             </div>
 
-            {/* RISK SUMMARY */}
+            {/* RISK SUMMARY (3 tiers) */}
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
                   <AlertTriangle size={21} />
                 </div>
-
-                <h2 className="text-xl font-bold text-slate-900">
-                  Risk Summary
-                </h2>
+                <h2 className="text-xl font-bold text-slate-900">Risk Summary</h2>
               </div>
 
               <div className="mt-5 space-y-3">
-                {/* GREEN */}
-                <div className="flex items-center justify-between rounded-xl bg-green-50 p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-4 w-4 rounded-full bg-green-500 ring-8 ring-green-100" />
-
-                    <div>
-                      <p className="font-semibold text-green-800">
-                        GREEN (Low Risk)
-                      </p>
-
-                      <p className="text-xs text-green-700">
-                        Cleared shipments
-                      </p>
-                    </div>
-                  </div>
-
-                  <span className="text-2xl font-bold text-green-700">
-                    86
-                  </span>
-                </div>
-
-                {/* YELLOW */}
-                <div className="flex items-center justify-between rounded-xl bg-yellow-50 p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-4 w-4 rounded-full bg-yellow-500 ring-8 ring-yellow-100" />
-
-                    <div>
-                      <p className="font-semibold text-yellow-800">
-                        YELLOW (Review)
-                      </p>
-
-                      <p className="text-xs text-yellow-700">
-                        Requires officer review
-                      </p>
-                    </div>
-                  </div>
-
-                  <span className="text-2xl font-bold text-yellow-700">
-                    29
-                  </span>
-                </div>
-
-                {/* RED */}
-                <div className="flex items-center justify-between rounded-xl bg-red-50 p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="h-4 w-4 rounded-full bg-red-500 ring-8 ring-red-100" />
-
-                    <div>
-                      <p className="font-semibold text-red-800">
-                        RED (High Risk)
-                      </p>
-
-                      <p className="text-xs text-red-700">
-                        Inspection recommended
-                      </p>
-                    </div>
-                  </div>
-
-                  <span className="text-2xl font-bold text-red-700">
-                    13
-                  </span>
-                </div>
+                {riskTiers.map((tier) => (
+                  <RiskRow key={tier.label} {...tier} />
+                ))}
               </div>
             </div>
           </div>
 
           {/* RECENT INSPECTIONS */}
-          <div className="mt-6 rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div className="flex flex-col justify-between gap-3 border-b border-slate-200 p-6 sm:flex-row sm:items-center">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
-                  <Clock size={21} />
+          <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+                  <Clock size={22} />
                 </div>
-
                 <div>
-                  <h2 className="text-xl font-bold text-slate-900">
-                    Recent Inspections
-                  </h2>
-
-                  <p className="mt-1 text-sm text-slate-500">
-                    Latest customs inspection activity
-                  </p>
+                  <h2 className="text-xl font-bold text-slate-900">Recent Inspections</h2>
+                  <p className="mt-1 text-sm text-slate-500">Latest customs inspection activity</p>
                 </div>
               </div>
-
-              <button className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <Link
+                to="/history"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
+              >
                 View All
                 <ArrowRight size={16} />
-              </button>
+              </Link>
             </div>
 
-            {/* TABLE */}
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[700px] text-left text-sm">
-                <thead className="bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="px-6 py-3 font-semibold">ID</th>
-                    <th className="px-6 py-3 font-semibold">Shipment</th>
-                    <th className="px-6 py-3 font-semibold">
-                      Detected Objects
-                    </th>
-                    <th className="px-6 py-3 font-semibold">Risk</th>
-                    <th className="px-6 py-3 font-semibold">Status</th>
-                    <th className="px-6 py-3 font-semibold">Date & Time</th>
-                  </tr>
-                </thead>
-
-                <tbody className="divide-y divide-slate-100">
-                  {inspections.map((item) => (
-                    <tr key={item.id} className="transition hover:bg-slate-50">
-                      <td className="px-6 py-4 font-semibold text-slate-800">
-                        {item.id}
-                      </td>
-
-                      <td className="px-6 py-4 text-slate-600">
-                        {item.shipment}
-                      </td>
-
-                      <td className="px-6 py-4 text-slate-600">
-                        {item.detected}
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-bold ${
-                            item.risk === "GREEN"
-                              ? "bg-green-100 text-green-700"
-                              : item.risk === "YELLOW"
-                              ? "bg-yellow-100 text-yellow-700"
-                              : "bg-red-100 text-red-700"
-                          }`}
-                        >
-                          {item.risk}
-                        </span>
-                      </td>
-
-                      <td className="px-6 py-4">
-                        <span
-                          className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                            item.status === "Cleared"
-                              ? "bg-green-100 text-green-700"
-                              : item.status === "Review"
-                              ? "bg-yellow-100 text-yellow-700"
-                              : "bg-red-100 text-red-700"
-                          }`}
-                        >
-                          {item.status}
-                        </span>
-                      </td>
-
-                      <td className="px-6 py-4 text-slate-500">
-                        {item.time}
-                      </td>
+            <div className="mt-5 overflow-x-auto">
+              {inspectionsLoading && <p className="px-1 py-4 text-sm text-slate-400">Loading recent inspections…</p>}
+              {inspectionsError && (
+                <p className="px-1 py-4 text-sm text-red-600">Couldn't load recent inspections: {inspectionsError}</p>
+              )}
+              {!inspectionsLoading && !inspectionsError && inspections.length === 0 && (
+                <p className="px-1 py-4 text-sm text-slate-400">No inspections yet.</p>
+              )}
+              {!inspectionsLoading && !inspectionsError && inspections.length > 0 && (
+                <table className="w-full min-w-[640px] text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <th className="pb-3 pr-4">ID</th>
+                      <th className="pb-3 pr-4">Shipment</th>
+                      <th className="pb-3 pr-4">Detected Objects</th>
+                      <th className="pb-3 pr-4">Risk</th>
+                      <th className="pb-3 pr-4">Status</th>
+                      <th className="pb-3">Date &amp; Time</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {inspections.map((row) => (
+                      <tr key={row.id} className="border-b border-slate-100 last:border-0">
+                        <td className="py-4 pr-4 font-semibold text-slate-900">{row.id}</td>
+                        <td className="py-4 pr-4 text-slate-700">{row.shipment}</td>
+                        <td className="py-4 pr-4 text-slate-700">{row.detected_objects}</td>
+                        <td className="py-4 pr-4">
+                          <Badge tone={riskTone(row.risk)}>{row.risk}</Badge>
+                        </td>
+                        <td className="py-4 pr-4">
+                          <Badge tone={riskTone(row.risk)}>{row.status}</Badge>
+                        </td>
+                        <td className="py-4 text-slate-500">{row.date ?? row.created_at}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
           </div>
 
@@ -486,29 +312,130 @@ function Dashboard() {
               <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-blue-700">
                 <Users size={22} />
               </div>
-
               <div>
-                <h3 className="font-bold text-blue-900">
-                  Human-in-the-Loop Decision Support
-                </h3>
-
+                <h3 className="font-bold text-blue-900">Human-in-the-Loop Decision Support</h3>
                 <p className="mt-1 text-sm text-blue-700">
-                  AI provides detection, mismatch and risk evidence. The
-                  customs officer retains the final decision-making
-                  authority.
+                  AI provides detection, mismatch and risk evidence. The customs officer retains
+                  the final decision-making authority.
                 </p>
               </div>
             </div>
-
             <div className="flex items-center gap-2 font-bold text-blue-700">
               <ShieldCheck size={22} />
-              <span className="whitespace-nowrap">
-                AI supports, officer decides.
-              </span>
+              <span className="whitespace-nowrap">AI supports, officer decides.</span>
             </div>
           </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Maps a raw /history record onto the table's expected shape, trying common
+// alternate field names since the exact backend schema isn't confirmed yet.
+function normalizeInspection(row) {
+  return {
+    id: row.id ?? row.shipment_id ?? row.scan_id ?? "—",
+    shipment: row.shipment ?? row.shipment_name ?? row.shipment_type ?? row.cargo_type ?? "—",
+    detected_objects:
+      row.detected_objects ??
+      row.detections?.map((d) => d.label ?? d.name).join(", ") ??
+      row.top_detection ??
+      "—",
+    risk: row.risk ?? row.risk_level ?? row.risk_color ?? "—",
+    status: row.status ?? row.decision ?? row.inspection_status ?? "—",
+    date: row.date ?? row.created_at ?? row.timestamp ?? row.scanned_at ?? "—",
+  };
+}
+
+function riskTone(risk) {
+  const r = (risk || "").toString().toLowerCase();
+  if (r.includes("green") || r.includes("low")) return "green";
+  if (r.includes("yellow") || r.includes("review") || r.includes("medium")) return "yellow";
+  return "red";
+}
+
+function Badge({ tone, children }) {
+  const styles = {
+    green: "bg-green-100 text-green-700",
+    yellow: "bg-yellow-100 text-yellow-700",
+    red: "bg-red-100 text-red-700",
+  }[tone];
+
+  return (
+    <span className={`inline-block rounded-full px-3 py-1 text-xs font-bold uppercase tracking-wide ${styles}`}>
+      {children}
+    </span>
+  );
+}
+
+function UploadBox({
+  label,
+  requiredLabel,
+  requiredMuted = false,
+  Icon,
+  file,
+  inputRef,
+  accept,
+  onChange,
+  buttonLabel = "Upload Image",
+}) {
+  return (
+    <div className="flex flex-col items-center rounded-2xl border-2 border-dashed border-slate-200 p-5 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-slate-100 text-slate-500">
+        <Icon size={26} />
+      </div>
+      <p className="mt-3 font-semibold text-slate-900">{label}</p>
+      <p className={`mt-1 text-xs font-medium ${requiredMuted ? "text-slate-400" : "text-blue-600"}`}>
+        {requiredLabel}
+      </p>
+
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        className="hidden"
+        onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+      />
+
+      <button
+        type="button"
+        onClick={() => inputRef.current?.click()}
+        className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-slate-100 px-3 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
+      >
+        {file ? (
+          <>
+            <CheckCircle2 size={16} className="text-green-600" />
+            <span className="truncate">{file.name}</span>
+          </>
+        ) : (
+          <>
+            <Upload size={16} />
+            {buttonLabel}
+          </>
+        )}
+      </button>
+    </div>
+  );
+}
+
+function RiskRow({ color, label, sub, count }) {
+  const palette = {
+    green: { bg: "bg-green-50", dotRing: "bg-green-500 ring-green-100", text: "text-green-800", sub: "text-green-700", val: "text-green-700" },
+    yellow: { bg: "bg-yellow-50", dotRing: "bg-yellow-500 ring-yellow-100", text: "text-yellow-800", sub: "text-yellow-700", val: "text-yellow-700" },
+    red: { bg: "bg-red-50", dotRing: "bg-red-500 ring-red-100", text: "text-red-800", sub: "text-red-700", val: "text-red-700" },
+  }[color];
+
+  return (
+    <div className={`flex items-center justify-between rounded-xl p-4 ${palette.bg}`}>
+      <div className="flex items-center gap-3">
+        <div className={`h-4 w-4 rounded-full ring-8 ${palette.dotRing}`} />
+        <div>
+          <p className={`font-semibold ${palette.text}`}>{label}</p>
+          <p className={`text-xs ${palette.sub}`}>{sub}</p>
         </div>
       </div>
+      <span className={`text-2xl font-bold ${palette.val}`}>{count}</span>
     </div>
   );
 }
