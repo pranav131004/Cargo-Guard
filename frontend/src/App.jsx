@@ -3,6 +3,7 @@ import { AuthProvider } from "./context/AuthContext";
 import MainLayout from "./layouts/MainLayout";
 import AuthLayout from "./layouts/AuthLayout";
 import Login from "./pages/Login";
+
 import Dashboard from "./pages/Dashboard";
 import Analyze from "./pages/Analyze";
 import History from "./pages/History";
@@ -18,9 +19,10 @@ function App() {
             <Route path="/login" element={<Login />} />
           </Route>
 
-          {/* Protected routes (require login) */}
+          {/* Protected routes */}
           <Route element={<MainLayout />}>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/analyze" element={<Analyze />} />
             <Route path="/history" element={<History />} />
             <Route path="/help" element={<Help />} />
