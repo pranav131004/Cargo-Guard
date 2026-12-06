@@ -1,14 +1,32 @@
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings
 from app.database import Base, engine
-from app.routers import auth, dashboard, history, scans, shipments
+from app.routers import (
+    auth,
+    dashboard,
+    history,
+    scans,
+    shipments,
+    sensors,
+    containers,
+)
 
-# Creates tables if they don't exist yet (in addition to running schema.sql manually)
+
+# Creates tables if they don't exist yet
+# (in addition to running schema.sql manually)
 Base.metadata.create_all(bind=engine)
 
-app = FastAPI(title="CargoGuard API", version="0.1.0")
+
+app = FastAPI(
+    title="CargoGuard API",
+    version="0.1.0"
+)
+
+
+# ---------- CORS Configuration ----------
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,13 +36,25 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# ---------- Register API Routers ----------
+
 app.include_router(auth.router)
 app.include_router(shipments.router)
 app.include_router(scans.router)
 app.include_router(dashboard.router)
 app.include_router(history.router)
+app.include_router(sensors.router)
 
+# New container management router
+app.include_router(containers.router)
+
+
+# ---------- Root Endpoint ----------
 
 @app.get("/")
 def root():
-    return {"status": "ok", "service": "CargoGuard API"}
+    return {
+        "status": "ok",
+        "service": "CargoGuard API"
+    }

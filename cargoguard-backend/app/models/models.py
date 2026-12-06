@@ -1,14 +1,26 @@
+
 import uuid
-from datetime import datetime
 
 from sqlalchemy import (
-    Column, String, Text, Numeric, Boolean, ForeignKey, TIMESTAMP, func
+    Column,
+    String,
+    Text,
+    Numeric,
+    Boolean,
+    ForeignKey,
+    TIMESTAMP,
+    func,
+    CheckConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 
 from app.database import Base
 
+
+# =====================================================
+# OFFICERS
+# =====================================================
 
 class Officer(Base):
     __tablename__ = "officers"
@@ -20,6 +32,10 @@ class Officer(Base):
     role = Column(Text, nullable=False, default="officer")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
+
+# =====================================================
+# SHIPMENTS
+# =====================================================
 
 class Shipment(Base):
     __tablename__ = "shipments"
@@ -35,18 +51,192 @@ class Shipment(Base):
     declared_weight_kg = Column(Numeric)
     declared_value = Column(Numeric)
     document_path = Column(Text)
+
     created_by = Column(UUID(as_uuid=True), ForeignKey("officers.id"))
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
-    scans = relationship("Scan", back_populates="shipment", cascade="all, delete-orphan")
-    risk_assessments = relationship("RiskAssessment", back_populates="shipment", cascade="all, delete-orphan")
+    scans = relationship(
+        "Scan",
+        back_populates="shipment",
+        cascade="all, delete-orphan"
+    )
 
+    risk_assessments = relationship(
+        "RiskAssessment",
+        back_populates="shipment",
+        cascade="all, delete-orphan"
+    )
+
+    sensor_readings = relationship(
+        "SensorReading",
+        back_populates="shipment"
+    )
+
+    container_assignments = relationship(
+        "ContainerShipment",
+        back_populates="shipment"
+    )
+
+
+# =====================================================
+# CONTAINERS
+# =====================================================
+
+class Container(Base):
+    __tablename__ = "containers"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    container_number = Column(Text, unique=True, nullable=False)
+    container_type = Column(Text, default="standard")
+    seal_number = Column(Text)
+
+    status = Column(Text, nullable=False, default="registered")
+
+    monitoring_mode = Column(Text, nullable=False, default="simulated")
+
+    current_latitude = Column(Numeric)
+    current_longitude = Column(Numeric)
+
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    assignments = relationship(
+        "ContainerShipment",
+        back_populates="container"
+    )
+
+    devices = relationship(
+        "IoTDevice",
+        back_populates="container"
+    )
+
+    sensor_readings = relationship(
+        "SensorReading",
+        back_populates="container"
+    )
+
+    digital_twin = relationship(
+        "DigitalTwinState",
+        back_populates="container",
+        uselist=False
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "monitoring_mode IN ('real', 'simulated')",
+            name="ck_container_monitoring_mode"
+        ),
+    )
+
+
+# =====================================================
+# CONTAINER-SHIPMENT ASSIGNMENT HISTORY
+# =====================================================
+
+class ContainerShipment(Base):
+    __tablename__ = "container_shipments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id"),
+        nullable=False
+    )
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id"),
+        nullable=False
+    )
+
+    assigned_at = Column(
+        TIMESTAMP(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    released_at = Column(TIMESTAMP(timezone=True))
+
+    assignment_status = Column(
+        Text,
+        nullable=False,
+        default="active"
+    )
+
+    container = relationship(
+        "Container",
+        back_populates="assignments"
+    )
+
+    shipment = relationship(
+        "Shipment",
+        back_populates="container_assignments"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "assignment_status IN ('active', 'completed')",
+            name="ck_container_assignment_status"
+        ),
+    )
+
+
+# =====================================================
+# IOT DEVICES
+# =====================================================
+
+class IoTDevice(Base):
+    __tablename__ = "iot_devices"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    device_id = Column(Text, unique=True, nullable=False)
+
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id")
+    )
+
+    device_type = Column(Text, nullable=False, default="ESP32")
+
+    connection_status = Column(
+        Text,
+        nullable=False,
+        default="offline"
+    )
+
+    last_seen_at = Column(TIMESTAMP(timezone=True))
+
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    container = relationship(
+        "Container",
+        back_populates="devices"
+    )
+
+    sensor_readings = relationship(
+        "SensorReading",
+        back_populates="iot_device"
+    )
+
+
+# =====================================================
+# SCANS
+# =====================================================
 
 class Scan(Base):
     __tablename__ = "scans"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    shipment_id = Column(UUID(as_uuid=True), ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False)
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
     image_path = Column(Text, nullable=False)
     uploaded_by = Column(UUID(as_uuid=True), ForeignKey("officers.id"))
     status = Column(Text, nullable=False, default="processing")
@@ -54,14 +244,29 @@ class Scan(Base):
     processed_at = Column(TIMESTAMP(timezone=True))
 
     shipment = relationship("Shipment", back_populates="scans")
-    detections = relationship("Detection", back_populates="scan", cascade="all, delete-orphan")
 
+    detections = relationship(
+        "Detection",
+        back_populates="scan",
+        cascade="all, delete-orphan"
+    )
+
+
+# =====================================================
+# DETECTIONS
+# =====================================================
 
 class Detection(Base):
     __tablename__ = "detections"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    scan_id = Column(UUID(as_uuid=True), ForeignKey("scans.id", ondelete="CASCADE"), nullable=False)
+
+    scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
     item_label = Column(Text, nullable=False)
     confidence = Column(Numeric, nullable=False)
     bbox_x = Column(Numeric, nullable=False)
@@ -74,12 +279,26 @@ class Detection(Base):
     scan = relationship("Scan", back_populates="detections")
 
 
+# =====================================================
+# RISK ASSESSMENTS
+# =====================================================
+
 class RiskAssessment(Base):
     __tablename__ = "risk_assessments"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    shipment_id = Column(UUID(as_uuid=True), ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False)
-    scan_id = Column(UUID(as_uuid=True), ForeignKey("scans.id", ondelete="CASCADE"))
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="CASCADE")
+    )
+
     risk_level = Column(Text, nullable=False)
     risk_score = Column(Numeric, nullable=False)
     reasons = Column(JSONB, nullable=False, default=list)
@@ -89,12 +308,156 @@ class RiskAssessment(Base):
     shipment = relationship("Shipment", back_populates="risk_assessments")
 
 
+# =====================================================
+# INSPECTION HISTORY
+# =====================================================
+
 class InspectionHistory(Base):
     __tablename__ = "inspection_history"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    shipment_id = Column(UUID(as_uuid=True), ForeignKey("shipments.id", ondelete="CASCADE"), nullable=False)
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
     officer_id = Column(UUID(as_uuid=True), ForeignKey("officers.id"))
     decision = Column(Text, nullable=False)
     notes = Column(Text)
     decided_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+# =====================================================
+# SENSOR READINGS
+# =====================================================
+
+class SensorReading(Base):
+    __tablename__ = "sensor_readings"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    # Existing shipment association retained
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    # New container association
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id")
+    )
+
+    # Existing device ID retained
+    device_id = Column(Text)
+
+    # New registered device association
+    iot_device_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("iot_devices.id")
+    )
+
+    temperature_c = Column(Numeric)
+    humidity_percent = Column(Numeric)
+
+    door_open = Column(Boolean)
+
+    latitude = Column(Numeric)
+    longitude = Column(Numeric)
+
+    vibration_level = Column(Numeric)
+
+    data_source = Column(
+        Text,
+        nullable=False,
+        default="legacy"
+    )
+
+    data_quality = Column(
+        Text,
+        nullable=False,
+        default="unverified"
+    )
+
+    recorded_at = Column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now()
+    )
+
+    created_at = Column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now()
+    )
+
+    shipment = relationship(
+        "Shipment",
+        back_populates="sensor_readings"
+    )
+
+    container = relationship(
+        "Container",
+        back_populates="sensor_readings"
+    )
+
+    iot_device = relationship(
+        "IoTDevice",
+        back_populates="sensor_readings"
+    )
+
+
+# =====================================================
+# DIGITAL TWIN
+# =====================================================
+
+class DigitalTwinState(Base):
+    __tablename__ = "digital_twin_states"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id"),
+        unique=True,
+        nullable=False
+    )
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id")
+    )
+
+    physical_status = Column(Text, default="unknown")
+
+    cargo_layout = Column(
+        JSONB,
+        nullable=False,
+        default=dict
+    )
+
+    inspection_status = Column(Text, default="pending")
+
+    latest_scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id")
+    )
+
+    risk_level = Column(Text, default="unknown")
+
+    last_updated_at = Column(
+        TIMESTAMP(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+    container = relationship(
+        "Container",
+        back_populates="digital_twin"
+    )
+
+    shipment = relationship("Shipment")
+    latest_scan = relationship("Scan")

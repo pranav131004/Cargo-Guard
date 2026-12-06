@@ -1,6 +1,16 @@
-// Central place for every call to the CargoGuard backend.
-// Change API_BASE if your backend runs somewhere other than localhost:8000.
+
+// =====================================================
+// CARGOGUARD API SERVICE
+// Central place for all backend API requests
+// =====================================================
+
 const API_BASE = "http://localhost:8000";
+
+
+// =====================================================
+// COMMON API REQUEST HANDLER
+// Handles JWT authentication and API errors
+// =====================================================
 
 async function apiRequest(path, options = {}) {
   const token = localStorage.getItem("token");
@@ -17,21 +27,31 @@ async function apiRequest(path, options = {}) {
 
   if (!res.ok) {
     let detail = "Request failed";
+
     try {
       const errBody = await res.json();
       detail = errBody.detail || detail;
     } catch {
-      // response wasn't JSON, keep default message
+      // Response was not JSON
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+
+    throw new Error(
+      typeof detail === "string"
+        ? detail
+        : JSON.stringify(detail)
+    );
   }
 
-  // 204 No Content etc.
   if (res.status === 204) return null;
+
   return res.json();
 }
 
-// ---------- Auth ----------
+
+// =====================================================
+// AUTHENTICATION
+// =====================================================
+
 export const login = (email, password) =>
   apiRequest("/auth/login", {
     method: "POST",
@@ -44,37 +64,114 @@ export const register = (full_name, email, password) =>
     body: JSON.stringify({ full_name, email, password }),
   });
 
-export const getMe = () => apiRequest("/auth/me");
+export const getMe = () =>
+  apiRequest("/auth/me");
 
-// ---------- Shipments ----------
+
+// =====================================================
+// SHIPMENTS
+// =====================================================
+
 export const createShipment = (shipment) =>
   apiRequest("/shipments", {
     method: "POST",
     body: JSON.stringify(shipment),
   });
 
-export const listShipments = () => apiRequest("/shipments");
+export const listShipments = () =>
+  apiRequest("/shipments");
 
-export const getShipment = (id) => apiRequest(`/shipments/${id}`);
+export const getShipment = (id) =>
+  apiRequest(`/shipments/${id}`);
 
-// ---------- Scans / Analysis ----------
+
+// =====================================================
+// SCANS / AI ANALYSIS
+// =====================================================
+
 export const uploadScan = (shipmentId, imageFile) => {
   const formData = new FormData();
+
   formData.append("shipment_id", shipmentId);
   formData.append("image", imageFile);
-  return apiRequest("/scans/upload", { method: "POST", body: formData });
+
+  return apiRequest("/scans/upload", {
+    method: "POST",
+    body: formData,
+  });
 };
 
-export const getScanResults = (scanId) => apiRequest(`/scans/${scanId}/results`);
+export const getScanResults = (scanId) =>
+  apiRequest(`/scans/${scanId}/results`);
 
-// ---------- Dashboard ----------
-export const getDashboardSummary = () => apiRequest("/dashboard/summary");
 
-// ---------- History ----------
-export const getHistory = () => apiRequest("/history");
+// =====================================================
+// DASHBOARD
+// =====================================================
+
+export const getDashboardSummary = () =>
+  apiRequest("/dashboard/summary");
+
+
+// =====================================================
+// INSPECTION HISTORY
+// =====================================================
+
+export const getHistory = () =>
+  apiRequest("/history");
 
 export const recordDecision = (shipment_id, decision, notes) =>
   apiRequest("/inspections", {
     method: "POST",
-    body: JSON.stringify({ shipment_id, decision, notes }),
+    body: JSON.stringify({
+      shipment_id,
+      decision,
+      notes,
+    }),
   });
+
+
+// =====================================================
+// SMART CONTAINER MANAGEMENT
+// =====================================================
+
+// Get all registered containers
+export const listContainers = () =>
+  apiRequest("/containers");
+
+// Get details of a specific container
+export const getContainer = (containerId) =>
+  apiRequest(`/containers/${containerId}`);
+
+// Get registered IoT devices
+export const listIoTDevices = () =>
+  apiRequest("/containers/devices");
+
+// Get sensor readings for a specific container
+export const getContainerSensorReadings = (
+  containerId,
+  limit = 100
+) =>
+  apiRequest(
+    `/sensors/containers/${containerId}/readings?limit=${limit}`
+  );
+
+
+// =====================================================
+// DIGITAL TWIN
+// =====================================================
+
+// Get Digital Twin state for a specific container
+export const getDigitalTwin = (containerId) =>
+  apiRequest(`/containers/${containerId}/digital-twin`);
+
+
+// =====================================================
+// SMART CONTAINER CONSTANTS
+// =====================================================
+
+// CG-CON-002 used for our current prototype
+export const DEMO_CONTAINER_ID =
+  "6e910767-c095-4e32-9e4e-6fd979233fc4";
+
+export const DEMO_DEVICE_ID = "SIM-ESP32-001";

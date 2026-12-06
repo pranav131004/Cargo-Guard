@@ -1,11 +1,14 @@
+
 import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 
 
-# ---------- Auth ----------
+# =====================================================
+# AUTHENTICATION
+# =====================================================
 
 class OfficerCreate(BaseModel):
     full_name: str
@@ -34,7 +37,9 @@ class Token(BaseModel):
     officer: OfficerOut
 
 
-# ---------- Shipments ----------
+# =====================================================
+# SHIPMENTS
+# =====================================================
 
 class ShipmentCreate(BaseModel):
     shipment_ref: str
@@ -57,7 +62,9 @@ class ShipmentOut(ShipmentCreate):
         from_attributes = True
 
 
-# ---------- Detections ----------
+# =====================================================
+# DETECTIONS
+# =====================================================
 
 class DetectionOut(BaseModel):
     id: uuid.UUID
@@ -73,7 +80,9 @@ class DetectionOut(BaseModel):
         from_attributes = True
 
 
-# ---------- Scans ----------
+# =====================================================
+# SCANS
+# =====================================================
 
 class ScanOut(BaseModel):
     id: uuid.UUID
@@ -86,7 +95,9 @@ class ScanOut(BaseModel):
         from_attributes = True
 
 
-# ---------- Risk ----------
+# =====================================================
+# RISK ASSESSMENT
+# =====================================================
 
 class RiskAssessmentOut(BaseModel):
     id: uuid.UUID
@@ -102,7 +113,9 @@ class RiskAssessmentOut(BaseModel):
         from_attributes = True
 
 
-# ---------- Combined analyze response (drives Analyze.jsx) ----------
+# =====================================================
+# COMBINED ANALYSIS RESPONSE
+# =====================================================
 
 class AnalysisResult(BaseModel):
     scan: ScanOut
@@ -111,11 +124,13 @@ class AnalysisResult(BaseModel):
     shipment: ShipmentOut
 
 
-# ---------- Inspection decision ----------
+# =====================================================
+# INSPECTION DECISION
+# =====================================================
 
 class InspectionDecisionCreate(BaseModel):
     shipment_id: uuid.UUID
-    decision: str  # cleared | flagged | seized | rejected
+    decision: str
     notes: Optional[str] = None
 
 
@@ -128,11 +143,147 @@ class InspectionDecisionOut(InspectionDecisionCreate):
         from_attributes = True
 
 
-# ---------- Dashboard ----------
+# =====================================================
+# DASHBOARD
+# =====================================================
 
 class DashboardSummary(BaseModel):
     total_shipments: int
     total_scans_today: int
     high_risk_count: int
     pending_review_count: int
-    risk_breakdown: dict  # {"low": 10, "medium": 4, "high": 2, "critical": 1}
+    risk_breakdown: dict
+
+
+# =====================================================
+# CONTAINER MANAGEMENT
+# =====================================================
+
+class ContainerCreate(BaseModel):
+    container_number: str
+    container_type: Optional[str] = "standard"
+    seal_number: Optional[str] = None
+    status: Optional[str] = "registered"
+    monitoring_mode: str = "simulated"
+    current_latitude: Optional[float] = None
+    current_longitude: Optional[float] = None
+
+
+class ContainerOut(ContainerCreate):
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ContainerAssignmentCreate(BaseModel):
+    shipment_id: uuid.UUID
+
+
+class ContainerAssignmentOut(BaseModel):
+    id: uuid.UUID
+    container_id: uuid.UUID
+    shipment_id: uuid.UUID
+    assigned_at: datetime
+    released_at: Optional[datetime] = None
+    assignment_status: str
+
+    class Config:
+        from_attributes = True
+
+
+class ContainerDetailOut(ContainerOut):
+    assignments: List[ContainerAssignmentOut] = Field(
+        default_factory=list
+    )
+    devices: List["IoTDeviceOut"] = Field(
+        default_factory=list
+    )
+
+
+# =====================================================
+# IOT DEVICE MANAGEMENT
+# =====================================================
+
+class IoTDeviceCreate(BaseModel):
+    device_id: str
+    container_id: Optional[uuid.UUID] = None
+    device_type: str = "ESP32"
+
+
+class IoTDeviceOut(BaseModel):
+    id: uuid.UUID
+    device_id: str
+    container_id: Optional[uuid.UUID] = None
+    device_type: str
+    connection_status: str
+    last_seen_at: Optional[datetime] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# Resolve forward reference used by ContainerDetailOut
+ContainerDetailOut.model_rebuild()
+
+
+# =====================================================
+# SENSOR MONITORING
+# =====================================================
+
+class SensorReadingCreate(BaseModel):
+    # Existing shipment association retained
+    shipment_id: uuid.UUID
+
+    # Existing device identifier retained
+    device_id: Optional[str] = None
+
+    # New container/device associations
+    container_id: Optional[uuid.UUID] = None
+    iot_device_id: Optional[uuid.UUID] = None
+
+    # Sensor values
+    temperature_c: Optional[float] = None
+    humidity_percent: Optional[float] = None
+    door_open: Optional[bool] = None
+
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+    vibration_level: Optional[float] = None
+
+    # Real, simulated or legacy data
+    data_source: str = "legacy"
+    data_quality: str = "unverified"
+
+    recorded_at: Optional[datetime] = None
+
+
+class SensorReadingOut(BaseModel):
+    id: uuid.UUID
+    shipment_id: uuid.UUID
+
+    device_id: Optional[str] = None
+    container_id: Optional[uuid.UUID] = None
+    iot_device_id: Optional[uuid.UUID] = None
+
+    temperature_c: Optional[float] = None
+    humidity_percent: Optional[float] = None
+    door_open: Optional[bool] = None
+
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+    vibration_level: Optional[float] = None
+
+    data_source: str = "legacy"
+    data_quality: str = "unverified"
+
+    recorded_at: datetime
+    created_at: datetime
+
+    class Config:
+        from_attributes = True

@@ -302,7 +302,7 @@ function LoginPage() {
             <div className="mt-7">
 
               <label className="mb-2 block text-sm font-bold text-slate-800">
-                Officer ID
+                Officer Email
               </label>
 
               <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 transition focus-within:border-blue-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-blue-100">
@@ -317,7 +317,7 @@ function LoginPage() {
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your officer ID"
+                  placeholder="Enter your registered email"
                   className="w-full bg-transparent text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none"
                 />
 
