@@ -1,0 +1,243 @@
+
+// =====================================================
+// CARGOGUARD API SERVICE
+// Central place for all backend API requests
+// =====================================================
+
+export const API_BASE =
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+
+// Fired when the backend rejects a stored token.
+export const AUTH_EXPIRED_EVENT = "cargoguard:auth-expired";
+
+// =====================================================
+// SESSION TOKEN HELPER
+// =====================================================
+
+function getAuthToken() {
+  try {
+    return sessionStorage.getItem("token");
+  } catch {
+    return null;
+  }
+}
+
+// =====================================================
+// COMMON API REQUEST HANDLER
+// Handles JWT authentication and API errors
+// =====================================================
+
+async function apiRequest(path, options = {}) {
+  // IMPORTANT: Use the same storage as AuthContext.
+  const token = getAuthToken();
+
+  const isFormData = options.body instanceof FormData;
+
+  let res;
+
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+
+      headers: {
+        ...(isFormData
+          ? {}
+          : { "Content-Type": "application/json" }),
+
+        ...(token
+          ? { Authorization: `Bearer ${token}` }
+          : {}),
+
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error(
+      "Cannot reach the CargoGuard server. Check that the backend is running."
+    );
+  }
+
+  // ===================================================
+  // ERROR HANDLING
+  // ===================================================
+
+  if (!res.ok) {
+    let detail = "Request failed";
+
+    try {
+      const errBody = await res.json();
+      detail = errBody.detail || detail;
+    } catch {
+      // Response was not JSON.
+    }
+
+    // If a protected endpoint rejects the JWT,
+    // notify AuthContext to clear the invalid session.
+    //
+    // Do not dispatch for login/register failures.
+    if (
+      res.status === 401 &&
+      token &&
+      !["/auth/login", "/auth/register"].includes(path)
+    ) {
+      window.dispatchEvent(
+        new Event(AUTH_EXPIRED_EVENT)
+      );
+    }
+
+    // FastAPI validation errors:
+    // [{ loc: [...], msg: "..." }]
+    if (Array.isArray(detail)) {
+      detail = detail
+        .map(
+          (d) =>
+            `${(d.loc || []).slice(1).join(".")}: ${d.msg}`
+        )
+        .join("; ");
+    }
+
+    throw new Error(
+      typeof detail === "string"
+        ? detail
+        : JSON.stringify(detail)
+    );
+  }
+
+  if (res.status === 204) {
+    return null;
+  }
+
+  return res.json();
+}
+
+// =====================================================
+// AUTHENTICATION
+// =====================================================
+
+export const login = (email, password) =>
+  apiRequest("/auth/login", {
+    method: "POST",
+    body: JSON.stringify({
+      email,
+      password,
+    }),
+  });
+
+export const register = (full_name, email, password) =>
+  apiRequest("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({
+      full_name,
+      email,
+      password,
+    }),
+  });
+
+export const getMe = () =>
+  apiRequest("/auth/me");
+
+// =====================================================
+// SHIPMENTS
+// =====================================================
+
+export const createShipment = (shipment) =>
+  apiRequest("/shipments", {
+    method: "POST",
+    body: JSON.stringify(shipment),
+  });
+
+export const listShipments = () =>
+  apiRequest("/shipments");
+
+export const getShipment = (id) =>
+  apiRequest(`/shipments/${id}`);
+
+// =====================================================
+// SCANS / AI ANALYSIS
+// =====================================================
+
+export const uploadScan = (shipmentId, imageFile) => {
+  const formData = new FormData();
+
+  formData.append("shipment_id", shipmentId);
+  formData.append("image", imageFile);
+
+  return apiRequest("/scans/upload", {
+    method: "POST",
+    body: formData,
+  });
+};
+
+export const getScanResults = (scanId) =>
+  apiRequest(`/scans/${scanId}/results`);
+
+// =====================================================
+// DASHBOARD
+// =====================================================
+
+export const getDashboardSummary = () =>
+  apiRequest("/dashboard/summary");
+
+// =====================================================
+// INSPECTION HISTORY
+// =====================================================
+
+export const getHistory = () =>
+  apiRequest("/history");
+
+export const recordDecision = (
+  shipment_id,
+  decision,
+  notes
+) =>
+  apiRequest("/inspections", {
+    method: "POST",
+    body: JSON.stringify({
+      shipment_id,
+      decision,
+      notes,
+    }),
+  });
+
+// =====================================================
+// SMART CONTAINER MANAGEMENT
+// =====================================================
+
+// Get all registered containers
+export const listContainers = () =>
+  apiRequest("/containers");
+
+// Get details of a specific container
+export const getContainer = (containerId) =>
+  apiRequest(`/containers/${containerId}`);
+
+// Get registered IoT devices
+export const listIoTDevices = () =>
+  apiRequest("/containers/devices");
+
+// Get sensor readings for a specific container
+export const getContainerSensorReadings = (
+  containerId,
+  limit = 100
+) =>
+  apiRequest(
+    `/sensors/containers/${containerId}/readings?limit=${limit}`
+  );
+
+// =====================================================
+// DIGITAL TWIN
+// =====================================================
+
+// Get Digital Twin state for a specific container
+export const getDigitalTwin = (containerId) =>
+  apiRequest(`/containers/${containerId}/digital-twin`);
+
+// =====================================================
+// SMART CONTAINER CONSTANTS
+// =====================================================
+
+// CG-CON-002 used for our current prototype
+export const DEMO_CONTAINER_ID =
+  "6e910767-c095-4e32-9e4e-6fd979233fc4";
+
+export const DEMO_DEVICE_ID = "SIM-ESP32-001";
