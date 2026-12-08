@@ -1,12 +1,23 @@
+import os
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_officer
 from app.database import get_db
 from app.models.models import Officer, Shipment, ShipmentInvoice
-from app.schemas.invoice import InvoiceIn, InvoiceOut
+from app.core.config import settings
+from app.schemas.invoice import InvoiceIn, InvoiceOut, InvoiceUploadOut
+from app.services.invoice_ai_adapter import (
+    SUPPORTED_EXTENSIONS,
+    InvoiceAINotAvailable,
+    invoice_from_ai_result,
+    run_invoice_ai,
+)
+from app.services.invoice_store import save_invoice
+from app.services.storage_service import upload_file
 from app.schemas.schemas import ShipmentCreate, ShipmentOut
 
 router = APIRouter(prefix="/shipments", tags=["shipments"])
@@ -57,30 +68,76 @@ def put_invoice(
     current_officer: Officer = Depends(get_current_officer),
 ):
     """
-    Save (or replace) the shipment's invoice. Accepts Gayatri's OCR + Mistral
-    JSON: items may use "name" or "description", with optional quantity,
-    weight and unit. Invalid JSON or items without a name -> 422.
+    Save (or replace) the shipment's invoice as JSON. Items may use
+    "item_name" (Gayatri's Invoice AI), "name" or "description", with
+    optional quantity, unit, weight and weight_unit. Invalid JSON or an
+    item without any name -> 422.
+    """
+    shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
+    if not shipment:
+        raise HTTPException(status_code=404, detail="Shipment not found")
+    return save_invoice(db, shipment_id, payload)
+
+
+@router.post("/{shipment_id}/invoice/upload", response_model=InvoiceUploadOut)
+async def upload_invoice(
+    shipment_id: uuid.UUID,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Upload an invoice image or PDF. Gayatri's Invoice AI (PaddleOCR +
+    Gemini) reads it; the extracted items are saved as the shipment's
+    invoice (same storage as PUT /invoice) and her validation report is
+    returned. The file is stored and its path saved in
+    shipment.document_path.
+
+    Invoice validation warnings are information for the officer only;
+    they never change any scan's risk score or verdict.
     """
     shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found")
 
-    items = [i.model_dump(exclude_none=True) for i in payload.items]
-    row = (
-        db.query(ShipmentInvoice)
-        .filter(ShipmentInvoice.shipment_id == shipment_id)
-        .first()
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in SUPPORTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext or 'none'}'. Use one of: "
+                   + ", ".join(sorted(SUPPORTED_EXTENSIONS)),
+        )
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Invoice file is empty")
+    if len(data) > settings.invoice_upload_max_mb * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"Invoice file is larger than {settings.invoice_upload_max_mb} MB")
+
+    # Run OCR + Gemini BEFORE storing anything, so a failure saves nothing.
+    try:
+        result = await run_in_threadpool(run_invoice_ai, data, ext)
+    except InvoiceAINotAvailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=422, detail=f"Could not read invoice: {exc}")
+    except Exception as exc:  # Gemini / OCR failure
+        raise HTTPException(status_code=502, detail=f"Invoice AI failed: {exc}")
+
+    invoice_in, item_warnings = invoice_from_ai_result(result)
+
+    storage_path = upload_file(
+        data, f"invoice-{uuid.uuid4()}{ext}",
+        content_type=file.content_type or "application/octet-stream",
     )
-    if row is None:
-        row = ShipmentInvoice(shipment_id=shipment_id)
-        db.add(row)
-    row.invoice_number = payload.invoice_number
-    row.invoice_date = payload.invoice_date
-    row.items = items
-    row.source = payload.source
-    db.commit()
-    db.refresh(row)
-    return row
+    shipment.document_path = storage_path
+    row = save_invoice(db, shipment_id, invoice_in)
+
+    return InvoiceUploadOut(
+        invoice=row,
+        document_path=storage_path,
+        item_warnings=item_warnings,
+        extraction=result,
+    )
 
 
 @router.get("/{shipment_id}/invoice", response_model=InvoiceOut)

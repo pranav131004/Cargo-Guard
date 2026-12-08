@@ -17,3 +17,11 @@ supabase==2.31.0
 ultralytics>=8.3.0,<8.5.0
 pytest==8.3.3
 email-validator==2.2.0
+
+# Optional: invoice upload (POST /shipments/{id}/invoice/upload) needs
+# Gayatri's Invoice AI packages (PaddleOCR, Gemini). They are kept separate
+# because they are large. Install with:
+#   pip install -r ../invoice_ai/requirements.txt
+# Checked with pip: it resolves together with the pins above (numpy stays
+# 1.26.4). It adds opencv-contrib-python next to opencv-python-headless;
+# both provide cv2 at the same version, which works but is worth knowing.
