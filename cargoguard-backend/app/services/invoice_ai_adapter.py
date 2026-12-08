@@ -26,7 +26,15 @@ class InvoiceAINotAvailable(RuntimeError):
     or GEMINI_API_KEY is not set."""
 
 
+_import_error = None  # set once if importing invoice_ai failed
+
+
 def _import_process_invoice():
+    global _import_error
+    if _import_error is not None:
+        # A failed import can leave PaddleOCR half-initialised; trying again
+        # in the same process gives a confusing error, so repeat the first one.
+        raise InvoiceAINotAvailable(_import_error)
     if str(REPO_ROOT) not in sys.path and (REPO_ROOT / "invoice_ai").is_dir():
         sys.path.insert(0, str(REPO_ROOT))
     # Gayatri's gemini_service reads GEMINI_API_KEY from os.environ (or the
@@ -37,11 +45,13 @@ def _import_process_invoice():
         os.environ["GEMINI_MODEL"] = settings.gemini_model
     try:
         from invoice_ai.invoice_service import process_invoice
-    except ImportError as exc:
-        raise InvoiceAINotAvailable(
-            f"Invoice AI is not installed ({exc}). "
-            "Run: pip install -r ../invoice_ai/requirements.txt"
-        ) from exc
+    except Exception as exc:  # ImportError, or a broken package (e.g. numpy mismatch)
+        _import_error = (
+            f"Invoice AI could not be loaded ({type(exc).__name__}: {exc}). "
+            "Install it with: pip install -r ../invoice_ai/requirements.txt, "
+            "then restart the backend."
+        )
+        raise InvoiceAINotAvailable(_import_error) from exc
     return process_invoice
 
 

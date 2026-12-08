@@ -163,3 +163,19 @@ def test_missing_invoice_ai_packages_give_clear_error(monkeypatch):
         assert False, "should raise"
     except InvoiceAINotAvailable as exc:
         assert "not installed" in str(exc)
+
+
+def test_failed_import_is_remembered(monkeypatch):
+    """After a failed import, later uploads get the same clear message (restart needed)."""
+    monkeypatch.setattr(invoice_ai_adapter, "_import_error", "Invoice AI could not be loaded (x). ... then restart the backend.")
+    try:
+        invoice_ai_adapter.run_invoice_ai(b"x", ".png")
+        assert False, "should raise"
+    except InvoiceAINotAvailable as exc:
+        assert "restart the backend" in str(exc)
+
+
+def test_clothing_words_from_real_sample_invoice():
+    from app.services.item_categories import canonical_category
+    assert canonical_category("Classic Tee - Black (M)") == "clothing"
+    assert canonical_category("Slim Jeans - Blue (32)") == "clothing"
