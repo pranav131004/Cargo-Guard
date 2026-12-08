@@ -114,6 +114,38 @@ class RiskAssessmentOut(BaseModel):
 
 
 # =====================================================
+# SSIM COMPARISON
+# =====================================================
+
+class DifferenceRegionOut(BaseModel):
+    x: int
+    y: int
+    width: int
+    height: int
+    area: float
+    mean_diff: float
+    max_diff: int
+
+
+class ScanComparisonOut(BaseModel):
+    """SSIM comparison with a reference image. Pixel boxes are on the current scan."""
+    status: str  # "success" | "failed" | "skipped"
+    reference_source: Optional[str] = None  # "uploaded" | "previous_scan"
+    reference_scan_id: Optional[uuid.UUID] = None
+    ssim_score: Optional[float] = None
+    similarity_percentage: Optional[float] = None
+    changed_region_count: Optional[int] = None
+    difference_regions: List[DifferenceRegionOut] = []
+    was_resized: Optional[bool] = None
+    highlighted_image_path: Optional[str] = None
+    difference_map_path: Optional[str] = None
+    message: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =====================================================
 # COMBINED ANALYSIS RESPONSE
 # =====================================================
 
@@ -126,6 +158,8 @@ class AnalysisResult(BaseModel):
     # Added on top of risk_level/risk_score, which are unchanged.
     verdict: Optional[str] = None
     verdict_reason: Optional[str] = None
+    # SSIM comparison with a reference scan (null if not run)
+    ssim_comparison: Optional[ScanComparisonOut] = None
 
 
 # =====================================================

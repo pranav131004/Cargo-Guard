@@ -66,6 +66,24 @@ CREATE TABLE risk_assessments (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- SSIM comparison of a scan with a reference scan (supporting evidence only)
+CREATE TABLE IF NOT EXISTS scan_comparisons (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    scan_id UUID NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    reference_scan_id UUID REFERENCES scans(id) ON DELETE SET NULL,
+    reference_source TEXT NOT NULL,          -- uploaded | previous_scan
+    status TEXT NOT NULL,                    -- success | failed
+    ssim_score NUMERIC,
+    similarity_percentage NUMERIC,
+    changed_region_count INTEGER,
+    difference_regions JSONB NOT NULL DEFAULT '[]',
+    was_resized BOOLEAN,
+    highlighted_image_path TEXT,
+    difference_map_path TEXT,
+    error_message TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Officer's final inspection decision (audit trail)
 CREATE TABLE inspection_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
