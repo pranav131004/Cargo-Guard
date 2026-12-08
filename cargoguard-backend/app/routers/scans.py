@@ -10,6 +10,7 @@ from app.core.deps import get_current_officer
 from app.database import get_db
 from app.models.models import Detection, Officer, RiskAssessment, Scan, Shipment
 from app.schemas.schemas import AnalysisResult
+from app.services.explanation_service import detections_as_dicts, explain_risk
 from app.services.detection_service import (
     InvalidImageError,
     ModelNotAvailableError,
@@ -100,8 +101,13 @@ async def upload_scan(
         raw_detections, level, settings.verdict_suspicious_confidence
     )
 
+    explanation = explain_risk(
+        raw_detections, shipment.declared_category, shipment.declared_weight_kg
+    )
+
     return AnalysisResult(
         scan=scan,
+        explanation=explanation,
         detections=detection_rows,
         risk_assessment=risk,
         shipment=shipment,
@@ -135,8 +141,22 @@ def get_scan_results(
         detections, risk.risk_level, settings.verdict_suspicious_confidence
     )
 
+    # Recomputed from the saved detections and the shipment's current
+    # declaration (same rules as at upload time).
+    explanation = explain_risk(
+        detections_as_dicts(detections),
+        shipment.declared_category if shipment else None,
+        shipment.declared_weight_kg if shipment else None,
+    )
+    if abs(explanation.risk_score - float(risk.risk_score)) > 0.05:
+        explanation.note += (
+            " The shipment declaration changed after this scan, so this "
+            "explanation may not match the saved risk score."
+        )
+
     return AnalysisResult(
         scan=scan,
+        explanation=explanation,
         detections=detections,
         risk_assessment=risk,
         shipment=shipment,

@@ -5,6 +5,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, EmailStr, Field
 
+from app.schemas.explanation import RiskExplanation
+
 
 # =====================================================
 # AUTHENTICATION
@@ -119,6 +121,8 @@ class RiskAssessmentOut(BaseModel):
 
 class AnalysisResult(BaseModel):
     scan: ScanOut
+    # Why the risk score is what it is (Shapley values over the rules)
+    explanation: Optional[RiskExplanation] = None
     detections: List[DetectionOut]
     risk_assessment: RiskAssessmentOut
     shipment: ShipmentOut
