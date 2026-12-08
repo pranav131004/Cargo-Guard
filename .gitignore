@@ -34,3 +34,8 @@ __pycache__/
 uploads/
 venv/
 .venv/
+
+# Model weights (never commit; keep copies outside the repo)
+*.pt
+*.pth
+*.onnx

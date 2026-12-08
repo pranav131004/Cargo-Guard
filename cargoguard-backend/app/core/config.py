@@ -17,6 +17,15 @@ class Settings(BaseSettings):
     supabase_service_key: str = ""
     supabase_storage_bucket: str = "xray-scans"
 
+    # YOLOv8 detection (real model, weights are NOT stored in Git).
+    # yolo_model_path: full path to a COPY of your trained .pt file.
+    # yolo_device: "" = auto (GPU if available), or "cpu", or "0" for first GPU.
+    yolo_model_path: str = ""
+    yolo_conf_threshold: float = 0.25
+    yolo_iou_threshold: float = 0.45
+    yolo_img_size: int = 640
+    yolo_device: str = ""
+
     class Config:
         env_file = ".env"
 
