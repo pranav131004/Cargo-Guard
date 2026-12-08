@@ -1,0 +1,11 @@
+# Core invoice AI dependencies
+paddleocr
+paddlepaddle
+pymupdf
+Pillow
+pydantic>=2
+python-dotenv
+google-genai
+
+# Optional: install only if using the paid Mistral API
+# mistralai
