@@ -95,3 +95,31 @@ schema.sql       # run this in Supabase to create tables
 requirements.txt
 .env.example
 ```
+## ESP32 sensor readings
+
+The ESP32 posts to `POST /sensors/device-readings` with no officer login.
+It sends the shared key from `DEVICE_API_KEY` (backend `.env`) in the
+`X-Device-Key` header.
+
+Before first use on an existing database, run `migration_sensor_tilt.sql`
+once in the Supabase SQL editor (it adds the `tilt` column).
+
+```
+POST /sensors/device-readings
+X-Device-Key: <DEVICE_API_KEY>
+Content-Type: application/json
+
+{"container_id": "CONT-001", "device_id": "ESP32-01",
+ "temperature": 24.5, "humidity": 60, "latitude": 19.07, "longitude": 72.87,
+ "door_status": "CLOSED", "vibration": 0.2, "tilt": 3.5}
+```
+
+- `container_id` is the container number (or its UUID). The container must be
+  registered and have an active shipment (the reading is linked to it).
+- `device_id` is optional; if sent, it must be a registered IoT device of that container.
+- Every sensor value is optional (a broken sensor can be left out), but at
+  least one is needed. Missing ones are listed in `missing_fields`, and the
+  reading is saved with `data_quality = "partial"`.
+- `door_status` is `"OPEN"` or `"CLOSED"`. `tilt` can be degrees or `true`/`false`.
+- Errors: 401 wrong key, 503 key not set on server, 404 unknown container/device,
+  409 container has no active shipment, 422 bad or empty values.

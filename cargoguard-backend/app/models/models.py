@@ -370,6 +370,10 @@ class SensorReading(Base):
 
     vibration_level = Column(Numeric)
 
+    # Tilt from the ESP32 (degrees, or 1/0 from a simple tilt switch).
+    # Needs migration_sensor_tilt.sql on an existing database.
+    tilt = Column(Numeric)
+
     data_source = Column(
         Text,
         nullable=False,
