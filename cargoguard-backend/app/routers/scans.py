@@ -1,6 +1,7 @@
 import os
 import uuid
 from datetime import datetime
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
@@ -18,6 +19,7 @@ from app.services.detection_service import (
 )
 from app.core.config import settings
 from app.services.risk_engine import assess_risk, decide_verdict
+from app.services.scan_comparison_service import latest_comparison, run_scan_comparison
 from app.services.storage_service import upload_file
 
 router = APIRouter(prefix="/scans", tags=["scans"])
@@ -27,6 +29,7 @@ router = APIRouter(prefix="/scans", tags=["scans"])
 async def upload_scan(
     shipment_id: uuid.UUID = Form(...),
     image: UploadFile = File(...),
+    reference_image: Optional[UploadFile] = File(None),
     db: Session = Depends(get_db),
     current_officer: Officer = Depends(get_current_officer),
 ):
@@ -43,6 +46,13 @@ async def upload_scan(
         raise HTTPException(status_code=404, detail="Shipment not found")
 
     image_bytes = await image.read()
+
+    # Optional reference image for the SSIM comparison (e.g. the origin scan).
+    reference_bytes = None
+    if reference_image is not None and reference_image.filename:
+        reference_bytes = await reference_image.read()
+        if not reference_bytes:
+            raise HTTPException(status_code=400, detail="reference_image is empty")
 
     # Run YOLOv8 on the actual image bytes (not the storage path).
     # Inference is CPU/GPU heavy, so run it in a worker thread.
@@ -88,6 +98,12 @@ async def upload_scan(
     )
     db.add(risk)
 
+    # SSIM comparison with a reference scan (supporting evidence only;
+    # never fails the upload and never changes the risk score or verdict).
+    ssim_comparison = await run_in_threadpool(
+        run_scan_comparison, db, scan, image_bytes, reference_bytes
+    )
+
     scan.status = "completed"
     scan.processed_at = datetime.utcnow()
 
@@ -113,6 +129,7 @@ async def upload_scan(
         shipment=shipment,
         verdict=verdict,
         verdict_reason=verdict_reason,
+        ssim_comparison=ssim_comparison,
     )
 
 
@@ -162,4 +179,5 @@ def get_scan_results(
         shipment=shipment,
         verdict=verdict,
         verdict_reason=verdict_reason,
+        ssim_comparison=latest_comparison(db, scan.id),
     )

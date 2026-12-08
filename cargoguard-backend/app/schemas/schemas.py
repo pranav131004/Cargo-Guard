@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.schemas.explanation import RiskExplanation
 
@@ -116,6 +116,38 @@ class RiskAssessmentOut(BaseModel):
 
 
 # =====================================================
+# SSIM COMPARISON
+# =====================================================
+
+class DifferenceRegionOut(BaseModel):
+    x: int
+    y: int
+    width: int
+    height: int
+    area: float
+    mean_diff: float
+    max_diff: int
+
+
+class ScanComparisonOut(BaseModel):
+    """SSIM comparison with a reference image. Pixel boxes are on the current scan."""
+    status: str  # "success" | "failed" | "skipped"
+    reference_source: Optional[str] = None  # "uploaded" | "previous_scan"
+    reference_scan_id: Optional[uuid.UUID] = None
+    ssim_score: Optional[float] = None
+    similarity_percentage: Optional[float] = None
+    changed_region_count: Optional[int] = None
+    difference_regions: List[DifferenceRegionOut] = []
+    was_resized: Optional[bool] = None
+    highlighted_image_path: Optional[str] = None
+    difference_map_path: Optional[str] = None
+    message: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+# =====================================================
 # COMBINED ANALYSIS RESPONSE
 # =====================================================
 
@@ -130,6 +162,8 @@ class AnalysisResult(BaseModel):
     # Added on top of risk_level/risk_score, which are unchanged.
     verdict: Optional[str] = None
     verdict_reason: Optional[str] = None
+    # SSIM comparison with a reference scan (null if not run)
+    ssim_comparison: Optional[ScanComparisonOut] = None
 
 
 # =====================================================
@@ -262,6 +296,7 @@ class SensorReadingCreate(BaseModel):
     longitude: Optional[float] = None
 
     vibration_level: Optional[float] = None
+    tilt: Optional[float] = None
 
     # Real, simulated or legacy data
     data_source: str = "legacy"
@@ -286,6 +321,7 @@ class SensorReadingOut(BaseModel):
     longitude: Optional[float] = None
 
     vibration_level: Optional[float] = None
+    tilt: Optional[float] = None
 
     data_source: str = "legacy"
     data_quality: str = "unverified"
@@ -295,3 +331,62 @@ class SensorReadingOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# =====================================================
+# ESP32 DEVICE READINGS
+# =====================================================
+
+class DeviceReadingCreate(BaseModel):
+    """
+    JSON sent by the ESP32, using its own field names. Every sensor value
+    is optional, so a reading with a broken sensor is still accepted.
+    """
+    container_id: str = Field(..., min_length=1, description='Container number, e.g. "CONT-001" (or the container UUID)')
+    device_id: Optional[str] = Field(None, description="Registered IoT device id, e.g. ESP32-01")
+
+    temperature: Optional[float] = Field(None, ge=-60, le=100)
+    humidity: Optional[float] = Field(None, ge=0, le=100)
+    latitude: Optional[float] = Field(None, ge=-90, le=90)
+    longitude: Optional[float] = Field(None, ge=-180, le=180)
+    door_status: Optional[str] = Field(None, description='"OPEN" or "CLOSED"')
+    vibration: Optional[float] = Field(None, ge=0)
+    tilt: Optional[float] = Field(None, description="Degrees, or true/false from a tilt switch")
+
+    recorded_at: Optional[datetime] = None
+
+    @field_validator("door_status")
+    @classmethod
+    def _check_door(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        v = v.strip().upper()
+        if v not in ("OPEN", "CLOSED"):
+            raise ValueError('door_status must be "OPEN" or "CLOSED"')
+        return v
+
+    @field_validator("tilt", mode="before")
+    @classmethod
+    def _tilt_bool(cls, v):
+        if isinstance(v, bool):
+            return 1.0 if v else 0.0
+        return v
+
+    def sensor_values(self) -> dict:
+        """Sensor values mapped to the sensor_readings column names."""
+        door_open = None if self.door_status is None else self.door_status == "OPEN"
+        return {
+            "temperature_c": self.temperature,
+            "humidity_percent": self.humidity,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "door_open": door_open,
+            "vibration_level": self.vibration,
+            "tilt": self.tilt,
+        }
+
+
+class DeviceReadingOut(BaseModel):
+    reading: SensorReadingOut
+    container_number: str
+    missing_fields: List[str] = []

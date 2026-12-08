@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     frontend_origin: str = "http://localhost:5173"
 
+    # ESP32 sensor devices send readings with this key in the X-Device-Key
+    # header (POST /sensors/device-readings). Empty = endpoint switched off.
+    device_api_key: str = ""
+
     # Supabase Storage — used to store uploaded X-ray images instead of
     # the local ./uploads folder. supabase_service_key must be the
     # service_role key (Project Settings -> API), not the anon key,
@@ -30,6 +34,13 @@ class Settings(BaseSettings):
     # A prohibited item at or above this confidence makes the scan SUSPICIOUS;
     # below it (but still detected) the scan goes to MANUAL_INSPECTION.
     verdict_suspicious_confidence: float = 0.5
+
+    # SSIM comparison with a reference scan (Ram's ssim-module).
+    # The reference is an image sent with the upload, or else the
+    # shipment's earliest earlier scan. Set ssim_enabled=false to skip it.
+    ssim_enabled: bool = True
+    ssim_diff_threshold: int = 50
+    ssim_min_area: int = 100
 
     class Config:
         env_file = ".env"
