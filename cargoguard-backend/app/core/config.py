@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     yolo_img_size: int = 640
     yolo_device: str = ""
 
+    # Final screening verdict (SAFE / SUSPICIOUS / MANUAL_INSPECTION).
+    # A prohibited item at or above this confidence makes the scan SUSPICIOUS;
+    # below it (but still detected) the scan goes to MANUAL_INSPECTION.
+    verdict_suspicious_confidence: float = 0.5
+
     class Config:
         env_file = ".env"
 

@@ -122,6 +122,10 @@ class AnalysisResult(BaseModel):
     detections: List[DetectionOut]
     risk_assessment: RiskAssessmentOut
     shipment: ShipmentOut
+    # Final screening verdict: SAFE, SUSPICIOUS or MANUAL_INSPECTION.
+    # Added on top of risk_level/risk_score, which are unchanged.
+    verdict: Optional[str] = None
+    verdict_reason: Optional[str] = None
 
 
 # =====================================================

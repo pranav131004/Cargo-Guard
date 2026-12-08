@@ -15,7 +15,8 @@ from app.services.detection_service import (
     ModelNotAvailableError,
     run_detection,
 )
-from app.services.risk_engine import assess_risk
+from app.core.config import settings
+from app.services.risk_engine import assess_risk, decide_verdict
 from app.services.storage_service import upload_file
 
 router = APIRouter(prefix="/scans", tags=["scans"])
@@ -95,11 +96,17 @@ async def upload_scan(
     for row in detection_rows:
         db.refresh(row)
 
+    verdict, verdict_reason = decide_verdict(
+        raw_detections, level, settings.verdict_suspicious_confidence
+    )
+
     return AnalysisResult(
         scan=scan,
         detections=detection_rows,
         risk_assessment=risk,
         shipment=shipment,
+        verdict=verdict,
+        verdict_reason=verdict_reason,
     )
 
 
@@ -124,4 +131,15 @@ def get_scan_results(
     if not risk:
         raise HTTPException(status_code=404, detail="Risk assessment not found for this scan")
 
-    return AnalysisResult(scan=scan, detections=detections, risk_assessment=risk, shipment=shipment)
+    verdict, verdict_reason = decide_verdict(
+        detections, risk.risk_level, settings.verdict_suspicious_confidence
+    )
+
+    return AnalysisResult(
+        scan=scan,
+        detections=detections,
+        risk_assessment=risk,
+        shipment=shipment,
+        verdict=verdict,
+        verdict_reason=verdict_reason,
+    )
