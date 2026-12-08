@@ -6,6 +6,7 @@ from typing import List, Optional
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.schemas.explanation import RiskExplanation
+from app.schemas.invoice import InvoiceComparisonOut
 
 
 # =====================================================
@@ -164,6 +165,9 @@ class AnalysisResult(BaseModel):
     verdict_reason: Optional[str] = None
     # SSIM comparison with a reference scan (null if not run)
     ssim_comparison: Optional[ScanComparisonOut] = None
+    # Invoice vs X-ray comparison (null if the shipment has no invoice).
+    # Extra information only: it never changes risk_score or verdict.
+    invoice_comparison: Optional[InvoiceComparisonOut] = None
 
 
 # =====================================================

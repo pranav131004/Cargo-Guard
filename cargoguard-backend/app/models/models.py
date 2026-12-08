@@ -502,3 +502,30 @@ class ScanComparison(Base):
     difference_map_path = Column(Text)
     error_message = Column(Text)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+
+# =====================================================
+# SHIPMENT INVOICE (one per shipment)
+# =====================================================
+
+class ShipmentInvoice(Base):
+    """
+    Commercial invoice for a shipment, typed in by an officer or produced
+    by the OCR + Mistral step. Items are stored as given (name or
+    description, optional quantity / weight / unit).
+    """
+    __tablename__ = "shipment_invoices"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    invoice_number = Column(Text)
+    invoice_date = Column(Text)
+    items = Column(JSONB, nullable=False, default=list)
+    source = Column(Text, nullable=False, default="manual")  # manual | ocr
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
