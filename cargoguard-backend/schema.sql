@@ -37,7 +37,17 @@ CREATE TABLE scans (
     uploaded_by UUID REFERENCES officers(id),
     status TEXT NOT NULL DEFAULT 'processing',  -- processing | completed | failed
     uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    processed_at TIMESTAMPTZ
+    processed_at TIMESTAMPTZ,
+    -- Lifecycle stage (see migration_inspection_stages.sql). NULL = no stage.
+    inspection_stage TEXT
+        CONSTRAINT ck_scans_inspection_stage CHECK (
+            inspection_stage IS NULL
+            OR inspection_stage IN ('BASELINE_INSPECTION', 'DESTINATION_INSPECTION')
+        ),
+    -- Container that carried the shipment (containers table comes from
+    -- migration_container_management.sql, so the foreign key is added there
+    -- by migration_inspection_stages.sql).
+    container_id UUID
 );
 
 -- AI detection results (one row per detected object)
@@ -71,7 +81,7 @@ CREATE TABLE IF NOT EXISTS scan_comparisons (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     scan_id UUID NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
     reference_scan_id UUID REFERENCES scans(id) ON DELETE SET NULL,
-    reference_source TEXT NOT NULL,          -- uploaded | previous_scan
+    reference_source TEXT NOT NULL,          -- uploaded | previous_scan | baseline_scan
     status TEXT NOT NULL,                    -- success | failed
     ssim_score NUMERIC,
     similarity_percentage NUMERIC,

@@ -4,8 +4,14 @@ upload and stores the result.
 
 Reference image, in order of preference:
   1. An image uploaded together with the scan (`reference_image` form field)
-  2. The shipment's earliest earlier completed scan (e.g. the origin scan)
-If neither exists the comparison is "skipped".
+  2. Depends on the scan's inspection_stage:
+     - DESTINATION_INSPECTION: the shipment's FIRST baseline scan
+       (BASELINE_INSPECTION). No baseline -> "skipped".
+     - BASELINE_INSPECTION: nothing; the baseline is itself the reference
+       -> "skipped".
+     - no stage (old behaviour): the shipment's earliest earlier completed scan.
+If no reference exists the comparison is "skipped".
+Every lookup is filtered by the scan's own shipment_id.
 
 SSIM is supporting evidence only. It does not change detections, the risk
 score or the verdict, and a failure here never fails the upload.
@@ -20,6 +26,11 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.models import Scan, ScanComparison
 from app.schemas.schemas import ScanComparisonOut
+from app.services.inspection_stages import (
+    STAGE_BASELINE,
+    STAGE_DESTINATION,
+    find_baseline_scan,
+)
 from app.services.ssim_service import compare_xray_images
 from app.services.storage_service import download_file, upload_file
 
@@ -27,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE_UPLOADED = "uploaded"
 SOURCE_PREVIOUS_SCAN = "previous_scan"
+SOURCE_BASELINE_SCAN = "baseline_scan"
 
 
 def find_reference_scan(db: Session, scan: Scan) -> Optional[Scan]:
@@ -88,8 +100,33 @@ def run_scan_comparison(
         return None
 
     reference_scan = None
+    stage = getattr(scan, "inspection_stage", None)
     if reference_bytes:
         source = SOURCE_UPLOADED
+    elif stage == STAGE_BASELINE:
+        first = find_baseline_scan(db, scan.shipment_id, exclude_scan_id=scan.id)
+        if first is None:
+            message = (
+                "Baseline scan saved. It is the reference for this shipment's "
+                "destination scan, so there is nothing to compare it with yet."
+            )
+        else:
+            message = (
+                "Extra baseline scan saved. The shipment's first baseline scan "
+                f"({first.id}) stays the reference for the destination scan."
+            )
+        return ScanComparisonOut(status="skipped", message=message)
+    elif stage == STAGE_DESTINATION:
+        reference_scan = find_baseline_scan(db, scan.shipment_id, exclude_scan_id=scan.id)
+        if reference_scan is None or reference_scan.shipment_id != scan.shipment_id:
+            return ScanComparisonOut(
+                status="skipped",
+                message=(
+                    "No baseline scan for this shipment, so the destination scan "
+                    "could not be compared. Upload a BASELINE_INSPECTION scan first."
+                ),
+            )
+        source = SOURCE_BASELINE_SCAN
     else:
         reference_scan = find_reference_scan(db, scan)
         if reference_scan is None:

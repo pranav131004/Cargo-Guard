@@ -244,12 +244,32 @@ class Scan(Base):
     uploaded_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     processed_at = Column(TIMESTAMP(timezone=True))
 
+    # Lifecycle stage: BASELINE_INSPECTION, DESTINATION_INSPECTION or NULL
+    # (NULL = scan uploaded without a stage, old behaviour).
+    # Needs migration_inspection_stages.sql on an existing database.
+    inspection_stage = Column(Text)
+
+    # Container that carried the shipment when this scan was taken
+    # (from the shipment's container assignment). NULL if none.
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id", ondelete="SET NULL", name="fk_scans_container_id"),
+    )
+
     shipment = relationship("Shipment", back_populates="scans")
 
     detections = relationship(
         "Detection",
         back_populates="scan",
         cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "inspection_stage IS NULL OR inspection_stage IN "
+            "('BASELINE_INSPECTION', 'DESTINATION_INSPECTION')",
+            name="ck_scans_inspection_stage",
+        ),
     )
 
 
@@ -491,7 +511,7 @@ class ScanComparison(Base):
         UUID(as_uuid=True),
         ForeignKey("scans.id", ondelete="SET NULL"),
     )
-    reference_source = Column(Text, nullable=False)  # "uploaded" | "previous_scan"
+    reference_source = Column(Text, nullable=False)  # "uploaded" | "previous_scan" | "baseline_scan"
     status = Column(Text, nullable=False)            # "success" | "failed"
     ssim_score = Column(Numeric)
     similarity_percentage = Column(Numeric)
