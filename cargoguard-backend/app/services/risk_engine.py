@@ -8,9 +8,74 @@ This logic is intentionally simple and rule-based right now (explainable,
 easy to tune). It can later be swapped for a weighted model or ML
 classifier without changing its input/output shape.
 """
-from typing import Any, Iterable, List, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
 from app.services.detection_service import DetectionDict
+
+
+# Signals the rules score on. Used by the explanation (Shapley values).
+SIGNAL_PROHIBITED = "prohibited_items"
+SIGNAL_HIGH_CONFIDENCE = "high_confidence_detections"
+SIGNAL_DECLARATION_MISMATCH = "declaration_mismatch"
+SIGNAL_MISSING_WEIGHT = "missing_declared_weight"
+
+SIGNAL_LABELS = {
+    SIGNAL_PROHIBITED: "Prohibited items detected",
+    SIGNAL_HIGH_CONFIDENCE: "High-confidence detections (85%+)",
+    SIGNAL_DECLARATION_MISMATCH: "Scan does not match declared category",
+    SIGNAL_MISSING_WEIGHT: "No declared weight",
+}
+
+MAX_SCORE = 100.0
+
+
+def score_rules(
+    detections: List[DetectionDict],
+    declared_category: str | None,
+    declared_weight_kg: float | None,
+) -> Tuple[Dict[str, float], List[str], List[str]]:
+    """
+    Applies the rules and returns (points per signal, reasons, inconsistencies).
+    The risk score is the sum of the points, capped at 100.
+    Only signals that fired are included.
+    """
+    points: Dict[str, float] = {}
+    reasons: List[str] = []
+    inconsistencies: List[str] = []
+
+    prohibited = [d for d in detections if d["is_prohibited"]]
+    benign = [d for d in detections if not d["is_prohibited"]]
+
+    # --- Rule 1: prohibited items are the biggest risk driver ---
+    if prohibited:
+        points[SIGNAL_PROHIBITED] = 40.0 * len(prohibited)
+        for d in prohibited:
+            reasons.append(
+                f"Detected prohibited item '{d['item_label']}' with {int(d['confidence'] * 100)}% confidence"
+            )
+
+    # --- Rule 2: high-confidence detections in general raise score slightly ---
+    high_conf = [d for d in detections if d["confidence"] >= 0.85]
+    if high_conf:
+        points[SIGNAL_HIGH_CONFIDENCE] = 5.0 * len(high_conf)
+
+    # --- Rule 3: cross-check detected item categories vs declared category ---
+    if declared_category and benign:
+        declared_lower = declared_category.lower()
+        mismatched = [d for d in benign if declared_lower not in d["item_label"].lower()]
+        if mismatched and len(mismatched) == len(benign):
+            points[SIGNAL_DECLARATION_MISMATCH] = 15.0
+            inconsistencies.append(
+                f"Declared cargo category is '{declared_category}' but scan shows items "
+                f"like '{mismatched[0]['item_label']}', which doesn't match the declaration"
+            )
+
+    # --- Rule 4: no declared weight at all is a minor red flag ---
+    if declared_weight_kg is None:
+        points[SIGNAL_MISSING_WEIGHT] = 5.0
+        inconsistencies.append("No declared weight provided for this shipment")
+
+    return points, reasons, inconsistencies
 
 
 def assess_risk(
@@ -21,43 +86,11 @@ def assess_risk(
     """
     Returns: (risk_level, risk_score, reasons, inconsistencies)
     """
-    score = 0.0
-    reasons: List[str] = []
-    inconsistencies: List[str] = []
+    points, reasons, inconsistencies = score_rules(
+        detections, declared_category, declared_weight_kg
+    )
 
-    prohibited = [d for d in detections if d["is_prohibited"]]
-    benign = [d for d in detections if not d["is_prohibited"]]
-
-    # --- Rule 1: prohibited items are the biggest risk driver ---
-    if prohibited:
-        score += 40 * len(prohibited)
-        for d in prohibited:
-            reasons.append(
-                f"Detected prohibited item '{d['item_label']}' with {int(d['confidence'] * 100)}% confidence"
-            )
-
-    # --- Rule 2: high-confidence detections in general raise score slightly ---
-    high_conf = [d for d in detections if d["confidence"] >= 0.85]
-    if high_conf:
-        score += 5 * len(high_conf)
-
-    # --- Rule 3: cross-check detected item categories vs declared category ---
-    if declared_category and benign:
-        declared_lower = declared_category.lower()
-        mismatched = [d for d in benign if declared_lower not in d["item_label"].lower()]
-        if mismatched and len(mismatched) == len(benign):
-            score += 15
-            inconsistencies.append(
-                f"Declared cargo category is '{declared_category}' but scan shows items "
-                f"like '{mismatched[0]['item_label']}', which doesn't match the declaration"
-            )
-
-    # --- Rule 4: no declared weight at all is a minor red flag ---
-    if declared_weight_kg is None:
-        score += 5
-        inconsistencies.append("No declared weight provided for this shipment")
-
-    score = min(score, 100.0)
+    score = min(sum(points.values()), MAX_SCORE)
 
     if score >= 70:
         level = "critical"
