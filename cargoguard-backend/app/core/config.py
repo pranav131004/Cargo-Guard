@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # Invoice line weights vs shipment declared weight: allowed difference.
     invoice_weight_tolerance: float = 0.10
 
+    # Gayatri's Invoice AI (PaddleOCR + Gemini). Used only by
+    # POST /shipments/{id}/invoice/upload. The key can also be set in the
+    # repo-root .env, which invoice_ai reads itself. Never commit it.
+    gemini_api_key: str = ""
+    gemini_model: str = ""
+    invoice_upload_max_mb: int = 15
+
     class Config:
         env_file = ".env"
 

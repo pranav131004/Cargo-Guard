@@ -186,8 +186,8 @@ def test_09_invalid_invoice_json_rejected():
 # ---------------------------------------------------------------- 10
 def test_10_multiple_invoice_items():
     items = [
-        {"name": "Kitchen knife", "quantity": 1, "weight": 0.5, "unit": "kg"},
-        {"name": "Scissors", "quantity": 3, "weight": 600, "unit": "g"},
+        {"name": "Kitchen knife", "quantity": 1, "weight": 0.5, "weight_unit": "kg"},
+        {"name": "Scissors", "quantity": 3, "weight": 600, "weight_unit": "g"},
         {"name": "Laptop", "quantity": 2, "weight": 4},
         {"name": "Clothes", "quantity": 10, "weight": 5},
     ]

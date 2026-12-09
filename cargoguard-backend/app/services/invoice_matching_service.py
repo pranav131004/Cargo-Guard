@@ -43,6 +43,11 @@ def _weight_kg(weight: Optional[float], unit: Optional[str]) -> Optional[float]:
     return None if factor is None else weight * factor
 
 
+def _category(item) -> Optional[str]:
+    """Category from the item's name; if that is unknown, from its description."""
+    return canonical_category(item.label) or canonical_category(item.description)
+
+
 def compare_invoice(
     invoice: InvoiceIn,
     detected: List[DetectedItem],
@@ -75,7 +80,7 @@ def compare_invoice(
     declared_cats = set()
     for item in invoice.items:
         label = item.label
-        cat = canonical_category(label)
+        cat = _category(item)
         if cat:
             declared_cats.add(cat)
         base = dict(item=label, canonical_name=cat, quantity=item.quantity)
@@ -147,7 +152,7 @@ def compare_invoice(
     qty_by_cat: Dict[str, float] = defaultdict(float)
     qty_complete: Dict[str, bool] = defaultdict(lambda: True)
     for item in invoice.items:
-        cat = canonical_category(item.label)
+        cat = _category(item)
         if not cat:
             continue
         if item.quantity is None:
@@ -164,7 +169,7 @@ def compare_invoice(
 
     # Weight: invoice lines vs shipment declaration (documents only)
     notes: List[str] = []
-    line_weights = [_weight_kg(i.weight, i.unit) for i in invoice.items]
+    line_weights = [_weight_kg(i.weight, i.weight_unit_or_default) for i in invoice.items]
     if invoice.items and declared_weight_kg and all(w is not None for w in line_weights):
         total = sum(line_weights)
         declared = float(declared_weight_kg)

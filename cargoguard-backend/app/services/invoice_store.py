@@ -18,6 +18,22 @@ def get_invoice(db: Session, shipment_id) -> Optional[ShipmentInvoice]:
     return row if isinstance(row, ShipmentInvoice) else None
 
 
+def save_invoice(db: Session, shipment_id, payload: InvoiceIn) -> ShipmentInvoice:
+    """Create or replace the shipment's invoice (one per shipment). Commits."""
+    items = [i.model_dump(exclude_none=True) for i in payload.items]
+    row = get_invoice(db, shipment_id)
+    if row is None:
+        row = ShipmentInvoice(shipment_id=shipment_id)
+        db.add(row)
+    row.invoice_number = payload.invoice_number
+    row.invoice_date = payload.invoice_date
+    row.items = items
+    row.source = payload.source
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 def invoice_from_row(row: ShipmentInvoice) -> InvoiceIn:
     return InvoiceIn(
         invoice_number=row.invoice_number,

@@ -20,24 +20,40 @@ WEIGHT_UNITS_TO_KG = {"kg": 1.0, "kgs": 1.0, "g": 0.001, "t": 1000.0, "tonne": 1
 
 
 class InvoiceItem(BaseModel):
+    """
+    One invoice line. Accepts Gayatri's Invoice AI shape ("item_name",
+    "description", "quantity", "unit", prices...) and the simpler manual
+    shape ("name"). Extra fields such as unit_price or amount are kept.
+    """
     model_config = ConfigDict(extra="allow")
 
-    name: Optional[str] = Field(None, max_length=200)
-    description: Optional[str] = Field(None, max_length=500)
+    item_name: Optional[str] = Field(None, max_length=300)
+    name: Optional[str] = Field(None, max_length=300)
+    description: Optional[str] = Field(None, max_length=1000)
     quantity: Optional[float] = Field(None, ge=0)
+    unit: Optional[str] = Field(None, max_length=30, description="Unit of the quantity, e.g. pcs, box, kg")
     weight: Optional[float] = Field(None, ge=0, description="Total weight of this line")
-    unit: Optional[str] = Field(None, description="Weight unit: kg (default), g, t, lb")
+    weight_unit: Optional[str] = Field(None, max_length=10, description="kg (default), g, t, lb")
 
     @model_validator(mode="after")
     def _needs_a_name(self):
-        if not (self.name and self.name.strip()) and not (self.description and self.description.strip()):
-            raise ValueError("each invoice item needs a 'name' or a 'description'")
+        if not any(v and v.strip() for v in (self.item_name, self.name, self.description)):
+            raise ValueError("each invoice item needs an 'item_name', 'name' or 'description'")
         return self
 
     @property
     def label(self) -> str:
-        """The text used for matching: name first, then description."""
-        return (self.name or self.description or "").strip()
+        """The text shown for this line: item_name, then name, then description."""
+        return (self.item_name or self.name or self.description or "").strip()
+
+    @property
+    def weight_unit_or_default(self) -> Optional[str]:
+        """weight_unit if given; else `unit` when it is a weight unit; else kg."""
+        if self.weight_unit:
+            return self.weight_unit
+        if self.unit and self.unit.strip().lower() in WEIGHT_UNITS_TO_KG:
+            return self.unit
+        return "kg"
 
 
 class InvoiceIn(BaseModel):
@@ -61,6 +77,16 @@ class InvoiceOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class InvoiceUploadOut(BaseModel):
+    """Response of POST /shipments/{id}/invoice/upload."""
+    invoice: InvoiceOut                     # what was saved (used for matching)
+    document_path: str                      # where the uploaded file is stored
+    item_warnings: List[str] = []           # lines skipped / numbers dropped when saving
+    # Gayatri's process_invoice() output, unchanged: success, source_file,
+    # ocr_text, ocr_quality, ocr_warnings, invoice_data, validation
+    extraction: Dict[str, Any]
 
 
 # =====================================================
