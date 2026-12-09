@@ -10,11 +10,12 @@ FastAPI backend for the CargoGuard customs inspection system.
 - **Dashboard**: summary stats for the officer dashboard (`/dashboard/summary`)
 - **History**: record and list inspection decisions (`/inspections`, `/history`)
 
-Detection is currently **mocked** (`app/services/detection_service.py`) since the YOLOv8
-model isn't trained yet. It returns realistic random detections so the whole pipeline
-(upload → detect → cross-check → risk score → dashboard) works end-to-end today.
-The risk engine (`app/services/risk_engine.py`) is real, simple, rule-based logic —
-not mocked — so risk scores respond meaningfully to whatever the detector returns.
+Detection uses the **real YOLOv8 model** (`app/services/detection_service.py`),
+trained on OPIXray with 5 classes: `Folding_Knife`, `Multi-tool_Knife`, `Scissor`,
+`Straight_Knife`, `Utility_Knife` (all treated as prohibited). The weights file is
+**not** in Git; set `YOLO_MODEL_PATH` in `.env` (see below). If the weights are
+missing, `POST /scans/upload` returns **503** with a clear message (no fake results).
+The risk engine (`app/services/risk_engine.py`) is simple, rule-based logic.
 
 ## Setup
 
@@ -58,13 +59,26 @@ original behavior) so the app still works before Storage is configured. Nothing
 else needs to change — `upload_scan` in `scans.py` doesn't care which path it
 gets back.
 
-## Swapping in the real YOLOv8 model later
+## YOLOv8 model weights
 
-Only one file needs to change: `app/services/detection_service.py`.
-Replace the body of `run_detection()` with real inference. Every router and the
-risk engine only depend on the function's return shape (list of dicts with
-`item_label`, `confidence`, `bbox_x/y/width/height`, `is_prohibited`), so nothing
-downstream breaks.
+1. Copy your trained weights (e.g. `last.pt` or the final `best.pt`) to a folder
+   **outside** the repo. Never commit `.pt` files and never point this at the
+   original training checkpoint in Google Drive; use a copy.
+2. In `.env` set:
+   ```
+   YOLO_MODEL_PATH=C:\CargoGuard_models\yolo_copy.pt
+   YOLO_CONF_THRESHOLD=0.25
+   ```
+3. Swapping to a newer checkpoint later = replace the file and restart the server.
+   No code change needed.
+
+Boxes are returned as **top-left** `bbox_x`, `bbox_y` plus `bbox_width`,
+`bbox_height`, all normalised 0-1 (the format the DB and frontend expect).
+
+Run the unit tests (no database or weights needed):
+```
+python -m pytest tests -v
+```
 
 ## Folder structure
 
@@ -74,7 +88,7 @@ app/
   models/       # SQLAlchemy ORM models (mirrors schema.sql)
   schemas/      # Pydantic request/response shapes
   routers/      # auth, shipments, scans, dashboard, history
-  services/     # detection_service (mock YOLOv8), risk_engine
+  services/     # detection_service (YOLOv8), risk_engine
   database.py
   main.py
 schema.sql       # run this in Supabase to create tables

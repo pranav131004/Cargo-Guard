@@ -3,13 +3,18 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_officer
 from app.database import get_db
 from app.models.models import Detection, Officer, RiskAssessment, Scan, Shipment
 from app.schemas.schemas import AnalysisResult
-from app.services.detection_service import run_detection
+from app.services.detection_service import (
+    InvalidImageError,
+    ModelNotAvailableError,
+    run_detection,
+)
 from app.services.risk_engine import assess_risk
 from app.services.storage_service import upload_file
 
@@ -24,18 +29,31 @@ async def upload_scan(
     current_officer: Officer = Depends(get_current_officer),
 ):
     """
-    Uploads an X-ray image for a shipment, runs detection (mocked for now),
+    Uploads an X-ray image for a shipment, runs YOLOv8 detection on it,
     computes a risk assessment, and returns everything the Analyze.jsx page
     needs in a single response.
+
+    Detection runs BEFORE the image is stored or any DB row is written, so a
+    bad image (400) or a missing model (503) leaves nothing half-saved.
     """
     shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found")
 
+    image_bytes = await image.read()
+
+    # Run YOLOv8 on the actual image bytes (not the storage path).
+    # Inference is CPU/GPU heavy, so run it in a worker thread.
+    try:
+        raw_detections = await run_in_threadpool(run_detection, image_bytes)
+    except InvalidImageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ModelNotAvailableError as exc:
+        raise HTTPException(status_code=503, detail=f"Detection model not available: {exc}")
+
     # Upload image to Supabase Storage instead of local disk
     ext = os.path.splitext(image.filename or "")[1] or ".jpg"
     filename = f"{uuid.uuid4()}{ext}"
-    image_bytes = await image.read()
     storage_path = upload_file(image_bytes, filename, content_type=image.content_type or "image/jpeg")
 
     scan = Scan(
@@ -47,13 +65,6 @@ async def upload_scan(
     db.add(scan)
     db.commit()
     db.refresh(scan)
-
-    # Run detection (mocked until YOLOv8 model is trained — see detection_service.py).
-    # NOTE: once real YOLOv8 inference replaces the mock, it will need the
-    # actual image bytes/pixels, not just this storage path string — either
-    # download the file from Supabase Storage first, or pass `image_bytes`
-    # (captured above) directly into run_detection() instead.
-    raw_detections = run_detection(storage_path)
 
     detection_rows = []
     for d in raw_detections:
