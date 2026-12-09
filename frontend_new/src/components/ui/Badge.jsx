@@ -1,5 +1,5 @@
 
-import { RISK_META, DECISION_META } from "../../utils/constants";
+import { RISK_META, DECISION_META, VERDICT_META } from "../../utils/constants";
 import { humanize } from "../../utils/helpers";
 
 // Dark maritime badge colors
@@ -63,6 +63,20 @@ export function RiskBadge({ level }) {
   return (
     <Badge tone={meta.tone}>
       {meta.label}
+    </Badge>
+  );
+}
+
+// =====================================================
+// SCREENING VERDICT BADGE (SAFE / SUSPICIOUS / MANUAL_INSPECTION)
+// =====================================================
+
+export function VerdictBadge({ verdict }) {
+  const meta = VERDICT_META[String(verdict || "").toUpperCase()];
+
+  return (
+    <Badge tone={meta?.tone || "slate"}>
+      {meta?.label || (verdict ? humanize(verdict) : "No verdict")}
     </Badge>
   );
 }

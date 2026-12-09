@@ -1,20 +1,42 @@
 // Shared constants for CargoGuard.
 
-// The backend README states detection is currently mocked
-// (app/services/detection_service.py). Flip to false once real YOLOv8
-// inference replaces the mock so the UI stops showing the notice.
-export const DETECTION_IS_MOCK = true;
-
 // File upload limits for X-ray images.
 export const MAX_XRAY_SIZE_MB = 10;
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/bmp"];
 
+// Invoice files the backend Invoice AI accepts (invoice_ai_adapter.py).
+export const INVOICE_ACCEPT = ".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp";
+
 // Backend risk levels (risk_engine.py): low | medium | high | critical.
+// These are risk levels, not the screening verdict (see VERDICT_META).
 export const RISK_META = {
-  low: { label: "SAFE", tone: "green" },
-  medium: { label: "SUSPICIOUS", tone: "amber" },
+  low: { label: "LOW RISK", tone: "green" },
+  medium: { label: "MEDIUM RISK", tone: "amber" },
   high: { label: "HIGH RISK", tone: "red" },
   critical: { label: "CRITICAL", tone: "red" },
+};
+
+// Final screening verdict from the backend (risk_engine.decide_verdict).
+export const VERDICT_META = {
+  SAFE: { label: "SAFE", tone: "green", text: "No prohibited items found." },
+  SUSPICIOUS: { label: "SUSPICIOUS", tone: "red", text: "A prohibited item was detected with high confidence." },
+  MANUAL_INSPECTION: { label: "MANUAL INSPECTION", tone: "amber", text: "The result is uncertain. An officer should inspect the cargo." },
+};
+
+// Invoice vs X-ray statuses (backend schemas/invoice.py).
+export const MATCH_STATUS_META = {
+  MATCHED: { label: "Matched", tone: "green" },
+  POSSIBLE_MATCH: { label: "Possible match", tone: "blue" },
+  NEEDS_VERIFICATION: { label: "Needs verification", tone: "slate" },
+  UNDECLARED: { label: "Undeclared", tone: "red" },
+  POSSIBLE_UNDECLARED: { label: "Possibly undeclared", tone: "amber" },
+};
+
+// Invoice AI validation overall_status (invoice_ai/validation_service.py).
+export const INVOICE_VALIDATION_META = {
+  passed: { label: "Checks passed", tone: "green" },
+  partial: { label: "Partly checked", tone: "blue" },
+  review_required: { label: "Review required", tone: "amber" },
 };
 
 // Decision values are free text in the backend (InspectionDecisionCreate.decision).
@@ -71,10 +93,3 @@ export const IMAGES = {
     "https://commons.wikimedia.org/wiki/Special:FilePath/Container_ship_transits_the_Panama_Canal.jpg?width=1200",
   ],
 };
-
-// Backend APIs that would be needed to enable invoice OCR + comparison.
-export const REQUIRED_BACKEND_APIS = [
-  "POST /shipments/{id}/document - upload invoice (PDF/image) and store document_path",
-  "POST /shipments/{id}/document/extract - OCR + Mistral parsing, returns structured items",
-  "GET /scans/{id}/comparison - matched / missing / unexpected items vs the invoice",
-];

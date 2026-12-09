@@ -128,23 +128,23 @@ function Help() {
             </h2>
 
             <p className="mt-1 text-sm leading-6 text-slate-400">
-              The following capabilities are not fully integrated yet.
-              Interpret demonstration results accordingly.
+              Keep these limits in mind when reading results.
             </p>
 
             <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-300">
               <li>
-                X-ray object detection is currently a demonstration module;
-                results are simulated and should not be treated as real
-                operational detections.
+                The X-ray detector (YOLOv8, trained on OPIXray) recognises five
+                classes only: folding, multi-tool, straight and utility knives,
+                and scissors. Other goods cannot be confirmed from the scan.
               </li>
               <li>
-                Invoice OCR and invoice-to-X-ray comparison are not connected
-                to the backend yet.
+                Invoice reading uses OCR and Gemini and can take 30 to 45
+                seconds. Gemini is sometimes busy; if the invoice fails, the
+                X-ray analysis still runs.
               </li>
               <li>
-                Reference X-ray comparison using SSIM is not yet integrated
-                into the scan workflow.
+                SSIM and invoice matching are supporting evidence. They do not
+                change the risk score or verdict.
               </li>
               <li>
                 Container location is displayed as coordinates; a live
