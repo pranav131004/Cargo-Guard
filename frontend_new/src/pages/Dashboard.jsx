@@ -19,7 +19,8 @@ import {
   Anchor,
 } from "lucide-react";
 
-import { getDashboardSummary, getHistory } from "../services/api";
+import { getDashboardSummary, getHistory, listShipments } from "../services/api";
+import { DECISION_META } from "../utils/constants";
 
 // =====================================================
 // DASHBOARD
@@ -52,13 +53,21 @@ function Dashboard() {
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
 
-    getHistory()
-      .then((data) => {
+    // /history returns decisions with shipment_id only, so the shipment
+    // list is fetched too to show the shipment reference.
+    Promise.all([getHistory(), listShipments().catch(() => [])])
+      .then(([data, shipments]) => {
         const list = Array.isArray(data)
           ? data
           : data?.items ?? data?.results ?? data?.history ?? [];
 
-        setInspections(list.slice(0, 3).map(normalizeInspection));
+        const refs = new Map(
+          (Array.isArray(shipments) ? shipments : []).map((s) => [s.id, s.shipment_ref])
+        );
+
+        setInspections(
+          list.slice(0, 3).map((row) => normalizeInspection(row, refs))
+        );
       })
       .catch((err) => setInspectionsError(err.message))
       .finally(() => setInspectionsLoading(false));
@@ -432,9 +441,8 @@ function Dashboard() {
                       <tr className="border-b border-cyan-900/40 text-xs uppercase tracking-wider text-blue-200/50">
                         <th className="pb-4 pr-4">ID</th>
                         <th className="pb-4 pr-4">Shipment</th>
-                        <th className="pb-4 pr-4">Detected Objects</th>
-                        <th className="pb-4 pr-4">Risk</th>
-                        <th className="pb-4 pr-4">Status</th>
+                        <th className="pb-4 pr-4">Officer decision</th>
+                        <th className="pb-4 pr-4">Notes</th>
                         <th className="pb-4">Date & Time</th>
                       </tr>
                     </thead>
@@ -453,20 +461,14 @@ function Dashboard() {
                             {row.shipment}
                           </td>
 
-                          <td className="py-4 pr-4 text-blue-100/60">
-                            {row.detected_objects}
-                          </td>
-
                           <td className="py-4 pr-4">
-                            <Badge tone={riskTone(row.risk)}>
-                              {row.risk}
+                            <Badge tone={decisionTone(row.status)}>
+                              {DECISION_META[row.status]?.label ?? String(row.status).replaceAll("_", " ")}
                             </Badge>
                           </td>
 
-                          <td className="py-4 pr-4">
-                            <Badge tone={riskTone(row.status)}>
-                              {row.status}
-                            </Badge>
+                          <td className="max-w-xs truncate py-4 pr-4 text-blue-100/60" title={row.notes}>
+                            {row.notes}
                           </td>
 
                           <td className="py-4 text-xs text-blue-100/45">
@@ -518,32 +520,17 @@ function Dashboard() {
 // HELPERS
 // =====================================================
 
-function normalizeInspection(row) {
+// Backend InspectionDecisionOut: id, shipment_id, decision, notes,
+// officer_id, decided_at.
+function normalizeInspection(row, refs = new Map()) {
   return {
-    id: row.id ?? row.shipment_id ?? row.scan_id ?? "—",
+    id: row.id ?? "—",
     shipment:
-      row.shipment ??
-      row.shipment_name ??
-      row.shipment_type ??
-      row.cargo_type ??
-      "—",
-    detected_objects:
-      row.detected_objects ??
-      row.detections?.map((d) => d.label ?? d.name).join(", ") ??
-      row.top_detection ??
-      "—",
-    risk: row.risk ?? row.risk_level ?? row.risk_color ?? "—",
-    status:
-      row.status ??
-      row.decision ??
-      row.inspection_status ??
-      "—",
-    date:
-      row.date ??
-      row.created_at ??
-      row.timestamp ??
-      row.scanned_at ??
-      "—",
+      refs.get(row.shipment_id) ??
+      (row.shipment_id ? `${String(row.shipment_id).slice(0, 8)}…` : "—"),
+    status: row.decision ?? "—",
+    notes: row.notes || "—",
+    date: row.decided_at ?? row.created_at ?? "—",
   };
 }
 
@@ -557,22 +544,9 @@ function formatDate(value) {
   return date.toLocaleString();
 }
 
-function riskTone(value) {
-  const risk = String(value || "").toLowerCase();
-
-  if (risk.includes("green") || risk.includes("low") || risk.includes("clear")) {
-    return "green";
-  }
-
-  if (
-    risk.includes("yellow") ||
-    risk.includes("review") ||
-    risk.includes("medium") ||
-    risk.includes("pending")
-  ) {
-    return "yellow";
-  }
-
+function decisionTone(decision) {
+  if (decision === "cleared") return "green";
+  if (decision === "flagged" || decision === "manual_inspection") return "yellow";
   return "red";
 }
 

@@ -29,7 +29,7 @@ const FEATURES = [
 ];
 
 function LoginPage() {
-  const { login, sessionExpired } = useAuth();
+  const { login, sessionExpired, serverUnreachable } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -253,6 +253,17 @@ function LoginPage() {
               className="mt-5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
             >
               Your session has expired. Please sign in again.
+            </div>
+          )}
+
+          {/* SERVER UNREACHABLE ON SESSION RESTORE */}
+          {serverUnreachable && !sessionExpired && !error && (
+            <div
+              role="status"
+              className="mt-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800"
+            >
+              Cannot reach the CargoGuard server. Check that the backend is
+              running, then refresh this page to continue your session.
             </div>
           )}
 

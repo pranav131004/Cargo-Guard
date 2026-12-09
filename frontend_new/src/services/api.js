@@ -96,11 +96,13 @@ async function apiRequest(path, options = {}) {
         .join("; ");
     }
 
-    throw new Error(
+    const error = new Error(
       typeof detail === "string"
         ? detail
         : JSON.stringify(detail)
     );
+    error.status = res.status;
+    throw error;
   }
 
   if (res.status === 204) {

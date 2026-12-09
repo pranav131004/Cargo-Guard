@@ -4,6 +4,7 @@ import {
   ShieldCheck,
   LayoutDashboard,
   ScanSearch,
+  Package,
   History,
   HelpCircle,
   Container,
@@ -16,6 +17,7 @@ import {
 const navItems = [
   { label: "Dashboard", icon: LayoutDashboard, to: "/" },
   { label: "Analyze", icon: ScanSearch, to: "/analyze" },
+  { label: "Shipments", icon: Package, to: "/shipments" },
   { label: "Smart Containers", icon: Container, to: "/containers" },
   { label: "History", icon: History, to: "/history" },
   { label: "Officer Profile", icon: UserRound, to: "/profile" },

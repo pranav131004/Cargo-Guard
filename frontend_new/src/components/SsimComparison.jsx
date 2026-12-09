@@ -28,6 +28,18 @@ function SsimComparison({ comparison }) {
     );
   }
 
+  if (comparison.status === "skipped") {
+    return (
+      <div className="flex items-start gap-2 rounded-xl border border-slate-700 bg-[#081a2c] p-4 text-sm text-slate-300">
+        <Info size={16} className="mt-0.5 shrink-0 text-slate-400" />
+        <span>
+          SSIM comparison was skipped{comparison.message ? `: ${comparison.message}` : "."}{" "}
+          Add a reference X-ray to compare against an expected image.
+        </span>
+      </div>
+    );
+  }
+
   if (comparison.status !== "success") {
     return (
       <div className="flex items-start gap-2 rounded-xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-200">
