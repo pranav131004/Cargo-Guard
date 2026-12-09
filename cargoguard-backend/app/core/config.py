@@ -44,6 +44,22 @@ class Settings(BaseSettings):
     ssim_diff_threshold: int = 50
     ssim_min_area: int = 100
 
+    # In-transit sensor event analysis (GET /shipments/{id}/sensor-events).
+    # Readings outside these limits become events for the officer.
+    # Events are evidence only; tune the limits to your sensors.
+    sensor_temp_min_c: float = 0.0
+    sensor_temp_max_c: float = 45.0
+    sensor_humidity_max_percent: float = 85.0
+    # Tilt in degrees from the MPU6050 (a 1/0 tilt switch never passes 15)
+    sensor_tilt_max: float = 15.0
+    # Vibration in the unit the ESP32 sends (check your firmware)
+    sensor_vibration_max: float = 2.0
+    # No reading for longer than this -> DATA_GAP event
+    sensor_data_gap_minutes: float = 30.0
+    # Staying within sensor_stop_radius_m for longer than this -> LONG_STOP
+    sensor_stop_minutes: float = 60.0
+    sensor_stop_radius_m: float = 200.0
+
     # Invoice vs X-ray comparison (extra information only; it never
     # changes the risk score or verdict). YOLO detections below this
     # confidence are listed as low_confidence and never used to claim

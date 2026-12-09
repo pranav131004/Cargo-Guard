@@ -12,6 +12,7 @@ from app.routers import (
     shipments,
     sensors,
     containers,
+    lifecycle,
 )
 
 
@@ -48,6 +49,9 @@ app.include_router(sensors.router)
 
 # New container management router
 app.include_router(containers.router)
+
+# Shipment lifecycle: detection diff + sensor events (read-only)
+app.include_router(lifecycle.router)
 
 
 # ---------- Root Endpoint ----------
