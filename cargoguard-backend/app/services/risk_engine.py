@@ -8,7 +8,7 @@ This logic is intentionally simple and rule-based right now (explainable,
 easy to tune). It can later be swapped for a weighted model or ML
 classifier without changing its input/output shape.
 """
-from typing import List, Tuple
+from typing import Any, Iterable, List, Tuple
 
 from app.services.detection_service import DetectionDict
 
@@ -72,3 +72,62 @@ def assess_risk(
         reasons.append("No prohibited items detected in X-ray scan")
 
     return level, round(score, 1), reasons, inconsistencies
+
+
+# =====================================================
+# FINAL VERDICT
+# =====================================================
+
+VERDICT_SAFE = "SAFE"
+VERDICT_SUSPICIOUS = "SUSPICIOUS"
+VERDICT_MANUAL_INSPECTION = "MANUAL_INSPECTION"
+VERDICTS = (VERDICT_SAFE, VERDICT_SUSPICIOUS, VERDICT_MANUAL_INSPECTION)
+
+
+def _field(det: Any, name: str) -> Any:
+    """Read a field from a detection dict or a Detection DB row."""
+    if isinstance(det, dict):
+        return det[name]
+    return getattr(det, name)
+
+
+def decide_verdict(
+    detections: Iterable[Any],
+    risk_level: str,
+    suspicious_confidence: float = 0.5,
+) -> Tuple[str, str]:
+    """
+    Turns detections + the existing risk level into one final verdict.
+
+    Rules, in order (the first match wins):
+      1. A prohibited item with confidence >= suspicious_confidence -> SUSPICIOUS
+      2. risk_level "high" or "critical"                             -> SUSPICIOUS
+      3. A prohibited item below that confidence                     -> MANUAL_INSPECTION
+      4. risk_level "medium"                                         -> MANUAL_INSPECTION
+      5. Otherwise                                                   -> SAFE
+
+    Works with detection dicts (from run_detection) and Detection DB rows,
+    so the same verdict is returned on upload and when results are re-read.
+    Returns: (verdict, reason)
+    """
+    prohibited = [d for d in detections if _field(d, "is_prohibited")]
+    confident = [d for d in prohibited if float(_field(d, "confidence")) >= suspicious_confidence]
+    level = (risk_level or "").lower()
+
+    if confident:
+        top = max(confident, key=lambda d: float(_field(d, "confidence")))
+        return VERDICT_SUSPICIOUS, (
+            f"Prohibited item '{_field(top, 'item_label')}' detected with "
+            f"{int(float(_field(top, 'confidence')) * 100)}% confidence"
+        )
+    if level in ("high", "critical"):
+        return VERDICT_SUSPICIOUS, f"Overall risk level is {level}"
+    if prohibited:
+        top = max(prohibited, key=lambda d: float(_field(d, "confidence")))
+        return VERDICT_MANUAL_INSPECTION, (
+            f"Possible prohibited item '{_field(top, 'item_label')}' with low confidence "
+            f"({int(float(_field(top, 'confidence')) * 100)}%); an officer should check it"
+        )
+    if level == "medium":
+        return VERDICT_MANUAL_INSPECTION, "Medium risk (for example a declaration mismatch); an officer should check it"
+    return VERDICT_SAFE, "No prohibited items detected and overall risk is low"
