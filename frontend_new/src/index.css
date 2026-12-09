@@ -1,0 +1,233 @@
+
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+@import "tailwindcss";
+
+@theme {
+  --color-cg-deep: #041426;
+  --color-cg-navy: #071d35;
+  --color-cg-ocean: #0758d8;
+  --color-cg-cyan: #28c7f2;
+  --color-cg-bg: #06182b;
+  --color-cg-success: #20c77a;
+  --color-cg-warning: #f5bd32;
+  --color-cg-danger: #f05268;
+
+  --font-sans: "Manrope", sans-serif;
+  --font-heading: "Space Grotesk", sans-serif;
+}
+
+:root {
+  font-family: "Manrope", sans-serif;
+  color: #f1f7ff;
+  background: #06182b;
+  color-scheme: dark;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+  margin: 0;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  min-width: 320px;
+  font-family: "Manrope", sans-serif;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #f1f7ff;
+
+  background:
+    radial-gradient(
+      ellipse at 75% 0%,
+      rgba(0, 119, 214, 0.16),
+      transparent 42%
+    ),
+    linear-gradient(135deg, #06182b, #071d35 55%, #041426);
+}
+
+/* HEADINGS */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.font-heading {
+  font-family: "Space Grotesk", sans-serif;
+  color: #ffffff;
+  letter-spacing: -0.025em;
+}
+
+/* PRIMARY TEXT */
+p,
+label,
+li {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+}
+
+/* SECONDARY TEXT - IMPROVED CONTRAST */
+.cg-muted {
+  color: #c0d3e8 !important;
+}
+
+/* COMMON TAILWIND MUTED TEXT COLORS */
+.text-blue-100\/40,
+.text-blue-100\/45,
+.text-blue-100\/50,
+.text-blue-100\/55,
+.text-blue-100\/60,
+.text-blue-200\/40,
+.text-blue-200\/45,
+.text-blue-200\/50,
+.text-blue-200\/55,
+.text-blue-200\/60,
+.text-slate-400 {
+  color: #b8cce1 !important;
+}
+
+/* NAVBAR */
+header {
+  isolation: isolate;
+  color: #f1f7ff;
+}
+
+header p {
+  line-height: 1.5;
+}
+
+header .text-blue-200\/65,
+header .text-blue-100\/75 {
+  color: #d3e5f7 !important;
+}
+
+/* SHARED CARGOGUARD PANELS */
+.cg-panel {
+  background: linear-gradient(
+    145deg,
+    rgba(7, 29, 53, 0.98),
+    rgba(4, 20, 38, 0.98)
+  );
+
+  border: 1px solid rgba(80, 157, 216, 0.30);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.30);
+  backdrop-filter: blur(12px);
+}
+
+/* IMPROVED PANEL READABILITY */
+.rounded-2xl.border-cyan-900\/30 {
+  background-color: rgba(6, 25, 45, 0.94);
+}
+
+/* FORM CONTROLS */
+input,
+select,
+textarea {
+  color: #f1f7ff;
+  background-color: #071d35;
+  border-color: rgba(111, 164, 207, 0.4);
+  font-family: "Manrope", sans-serif;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #a8bfd5;
+  opacity: 1;
+}
+
+option {
+  background: #071d35;
+  color: #f1f7ff;
+}
+
+/* BUTTONS */
+button {
+  font-family: "Manrope", sans-serif;
+}
+
+/* UPLOAD AREAS */
+.cg-input-tile {
+  border: 1px dashed rgba(103, 174, 224, 0.48);
+  background: rgba(5, 24, 43, 0.88);
+  border-radius: 14px;
+  transition: 0.2s ease;
+}
+
+.cg-input-tile:hover {
+  border-color: #28c7f2;
+  background: rgba(15, 58, 91, 0.92);
+}
+
+/* TABLES */
+table {
+  color: #eaf4ff;
+}
+
+table thead {
+  background: #0d2945;
+}
+
+table tbody tr {
+  border-color: rgba(111, 164, 207, 0.16);
+}
+
+/* WARNING TEXT */
+.text-yellow-300,
+.text-amber-300 {
+  color: #ffe18a !important;
+}
+
+/* CYAN TEXT */
+.text-cyan-300 {
+  color: #55dcff;
+}
+
+/* KEYBOARD ACCESSIBILITY */
+:focus-visible {
+  outline: 2px solid #28c7f2;
+  outline-offset: 2px;
+}
+
+/* SCROLLBAR */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #06182b;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #174466;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #28c7f2;
+}
+
+/* REDUCED MOTION */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
