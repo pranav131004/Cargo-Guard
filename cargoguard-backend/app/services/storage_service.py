@@ -73,3 +73,16 @@ def get_public_url(storage_path: str) -> str:
     bucket, _, filename = storage_path.partition("/")
     client = get_client()
     return client.storage.from_(bucket).get_public_url(filename)
+
+
+def download_file(storage_path: str) -> bytes:
+    """
+    Reads back a file saved by upload_file(). Works for both forms of
+    storage_path ("<bucket>/<filename>" on Supabase, or a local disk path).
+    """
+    if _supabase_configured() and not os.path.isfile(storage_path):
+        bucket, _, filename = storage_path.partition("/")
+        return get_client().storage.from_(bucket).download(filename)
+
+    with open(storage_path, "rb") as f:
+        return f.read()

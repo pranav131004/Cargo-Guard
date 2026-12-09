@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # below it (but still detected) the scan goes to MANUAL_INSPECTION.
     verdict_suspicious_confidence: float = 0.5
 
+    # SSIM comparison with a reference scan (Ram's ssim-module).
+    # The reference is an image sent with the upload, or else the
+    # shipment's earliest earlier scan. Set ssim_enabled=false to skip it.
+    ssim_enabled: bool = True
+    ssim_diff_threshold: int = 50
+    ssim_min_area: int = 100
+
     class Config:
         env_file = ".env"
 

@@ -7,6 +7,7 @@ from sqlalchemy import (
     Text,
     Numeric,
     Boolean,
+    Integer,
     ForeignKey,
     TIMESTAMP,
     func,
@@ -461,3 +462,39 @@ class DigitalTwinState(Base):
 
     shipment = relationship("Shipment")
     latest_scan = relationship("Scan")
+
+
+# =====================================================
+# SSIM SCAN COMPARISONS
+# =====================================================
+
+class ScanComparison(Base):
+    """
+    SSIM comparison of a scan against a reference scan/image.
+    Supporting evidence only: it never decides the verdict by itself.
+    """
+    __tablename__ = "scan_comparisons"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # Earlier scan used as reference (null when an image was uploaded instead)
+    reference_scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="SET NULL"),
+    )
+    reference_source = Column(Text, nullable=False)  # "uploaded" | "previous_scan"
+    status = Column(Text, nullable=False)            # "success" | "failed"
+    ssim_score = Column(Numeric)
+    similarity_percentage = Column(Numeric)
+    changed_region_count = Column(Integer)
+    difference_regions = Column(JSONB, nullable=False, default=list)
+    was_resized = Column(Boolean)
+    highlighted_image_path = Column(Text)
+    difference_map_path = Column(Text)
+    error_message = Column(Text)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
