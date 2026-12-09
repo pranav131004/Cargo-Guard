@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     ssim_diff_threshold: int = 50
     ssim_min_area: int = 100
 
+    # Invoice vs X-ray comparison (extra information only; it never
+    # changes the risk score or verdict). YOLO detections below this
+    # confidence are listed as low_confidence and never used to claim
+    # a match or an undeclared item.
+    invoice_yolo_min_confidence: float = 0.5
+    # Invoice line weights vs shipment declared weight: allowed difference.
+    invoice_weight_tolerance: float = 0.10
+
     class Config:
         env_file = ".env"
 

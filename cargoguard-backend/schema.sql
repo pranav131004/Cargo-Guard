@@ -84,6 +84,18 @@ CREATE TABLE IF NOT EXISTS scan_comparisons (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Shipment invoice (one per shipment; manual entry or OCR + Mistral)
+CREATE TABLE IF NOT EXISTS shipment_invoices (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    shipment_id UUID NOT NULL UNIQUE REFERENCES shipments(id) ON DELETE CASCADE,
+    invoice_number TEXT,
+    invoice_date TEXT,
+    items JSONB NOT NULL DEFAULT '[]',     -- [{"name"|"description", "quantity", "weight", "unit"}]
+    source TEXT NOT NULL DEFAULT 'manual', -- manual | ocr
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Officer's final inspection decision (audit trail)
 CREATE TABLE inspection_history (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

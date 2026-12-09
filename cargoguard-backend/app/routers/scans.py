@@ -20,6 +20,13 @@ from app.services.detection_service import (
 from app.core.config import settings
 from app.services.risk_engine import assess_risk, decide_verdict
 from app.services.scan_comparison_service import latest_comparison, run_scan_comparison
+from app.services.invoice_store import (
+    compare_scan_with_invoice,
+    comparison_for_scan,
+    get_invoice,
+    invoice_from_row,
+)
+from app.schemas.invoice import InvoiceComparisonOut
 from app.services.storage_service import upload_file
 
 router = APIRouter(prefix="/scans", tags=["scans"])
@@ -130,6 +137,7 @@ async def upload_scan(
         verdict=verdict,
         verdict_reason=verdict_reason,
         ssim_comparison=ssim_comparison,
+        invoice_comparison=comparison_for_scan(db, shipment, raw_detections),
     )
 
 
@@ -180,4 +188,34 @@ def get_scan_results(
         verdict=verdict,
         verdict_reason=verdict_reason,
         ssim_comparison=latest_comparison(db, scan.id),
+        invoice_comparison=comparison_for_scan(db, shipment, detections),
+    )
+
+
+@router.get("/{scan_id}/comparison", response_model=InvoiceComparisonOut)
+def get_invoice_comparison(
+    scan_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Compare the shipment's invoice with this scan's saved YOLO detections.
+    Always computed from the current invoice, so it reflects later edits.
+    Does not change the risk score or verdict.
+    """
+    scan = db.query(Scan).filter(Scan.id == scan_id).first()
+    if not scan:
+        raise HTTPException(status_code=404, detail="Scan not found")
+    shipment = db.query(Shipment).filter(Shipment.id == scan.shipment_id).first()
+    row = get_invoice(db, scan.shipment_id)
+    if row is None:
+        return InvoiceComparisonOut(
+            status="no_invoice",
+            notes=["No invoice saved for this shipment. Use PUT /shipments/{id}/invoice first."],
+        )
+    detections = db.query(Detection).filter(Detection.scan_id == scan.id).all()
+    return compare_scan_with_invoice(
+        invoice_from_row(row),
+        detections,
+        shipment.declared_weight_kg if shipment else None,
     )
