@@ -9,6 +9,10 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     frontend_origin: str = "http://localhost:5173"
 
+    # ESP32 sensor devices send readings with this key in the X-Device-Key
+    # header (POST /sensors/device-readings). Empty = endpoint switched off.
+    device_api_key: str = ""
+
     # Supabase Storage — used to store uploaded X-ray images instead of
     # the local ./uploads folder. supabase_service_key must be the
     # service_role key (Project Settings -> API), not the anon key,
