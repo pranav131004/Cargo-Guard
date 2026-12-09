@@ -50,8 +50,9 @@ app.include_router(sensors.router)
 # New container management router
 app.include_router(containers.router)
 
-# Shipment lifecycle: detection diff + sensor events (read-only)
+# Shipment lifecycle: detection diff, sensor events, acknowledgements
 app.include_router(lifecycle.router)
+app.include_router(lifecycle.events_router)
 
 
 # ---------- Root Endpoint ----------

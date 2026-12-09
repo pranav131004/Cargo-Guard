@@ -1,7 +1,7 @@
 """Response models for the shipment lifecycle endpoints (read-only)."""
 import uuid
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
 
@@ -40,23 +40,50 @@ class DetectionDiffOut(BaseModel):
     note: str
 
 
+class SensorEventAckIn(BaseModel):
+    action: str  # ACKNOWLEDGED | AUTHORISED (DOOR_OPEN only, remarks required)
+    remarks: Optional[str] = None
+
+
+class SensorEventAckOut(BaseModel):
+    id: uuid.UUID
+    event_id: uuid.UUID
+    officer_id: uuid.UUID
+    action: str
+    remarks: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
 class SensorEventOut(BaseModel):
+    id: uuid.UUID
+    event_key: str
+    shipment_id: uuid.UUID
+    container_id: Optional[uuid.UUID] = None
+    anchor_reading_id: uuid.UUID
     event_type: str
     severity: str  # ALERT | REVIEW
     started_at: datetime
     ended_at: Optional[datetime] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
-    container_id: Optional[uuid.UUID] = None
-    message: str
     peak_value: Optional[float] = None
-    reading_count: Optional[int] = None
-    gap_minutes: Optional[float] = None
-    stop_minutes: Optional[float] = None
-    temperature_c: Optional[float] = None
-    humidity_percent: Optional[float] = None
-    tilt: Optional[float] = None
-    vibration_level: Optional[float] = None
+    message: str
+    details: Dict[str, Any] = {}
+    reading_ids: List[str] = []
+    readings: List[Dict[str, Any]] = []
+    detected_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    # Between the first baseline scan and the latest destination scan
+    in_transit_window: bool = True
+    # UNREVIEWED | ACKNOWLEDGED | AUTHORISED (from the acknowledgements)
+    review_status: str = "UNREVIEWED"
+    acknowledgements: List[SensorEventAckOut] = []
+
+    class Config:
+        from_attributes = True
 
 
 class TransitWindowOut(BaseModel):
@@ -67,12 +94,21 @@ class TransitWindowOut(BaseModel):
 
 
 class SensorEventsOut(BaseModel):
-    status: str  # ALERT | REVIEW | OK | NOT_AVAILABLE
+    # Over events in the transit window: ALERT = a door opening not marked
+    # AUTHORISED; REVIEW = any other event; OK = readings, no events;
+    # NOT_AVAILABLE = no readings and no events.
+    status: str
     window: TransitWindowOut
     reading_count: int
-    first_reading_at: Optional[datetime] = None
-    last_reading_at: Optional[datetime] = None
     events: List[SensorEventOut] = []
     counts: Dict[str, int] = {}
+    unreviewed_count: int = 0
     limits: Dict[str, float] = {}
     note: str
+
+
+class ProcessEventsOut(BaseModel):
+    created: int
+    extended: int
+    unchanged: int
+    total_events: int

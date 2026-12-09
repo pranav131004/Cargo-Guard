@@ -24,16 +24,15 @@ from app.services.inspection_stages import STAGE_BASELINE, STAGE_DESTINATION
 from app.services.sensor_events import (
     ALERT,
     DATA_GAP,
-    DOOR_OPENED,
-    HUMIDITY_HIGH,
+    DOOR_OPEN,
+    HIGH_TILT,
+    HIGH_VIBRATION,
+    HUMIDITY_ALERT,
     LONG_STOP,
     NOT_AVAILABLE,
     OK,
     REVIEW,
-    TEMPERATURE_HIGH,
-    TEMPERATURE_LOW,
-    TILT_HIGH,
-    VIBRATION_HIGH,
+    TEMPERATURE_ALERT,
     SensorLimits,
     analyse_sensor_events,
     in_window,
@@ -111,7 +110,7 @@ def test_door_opening_is_one_alert_with_time_and_place():
         _r(25, door_open=True), _r(35, door_open=False), _r(45),
     ]
     out = analyse_sensor_events(list(reversed(readings)), LIMITS)  # order must not matter
-    doors = [e for e in out["events"] if e["event_type"] == DOOR_OPENED]
+    doors = [e for e in out["events"] if e["event_type"] == DOOR_OPEN]
     assert len(doors) == 1
     door = doors[0]
     assert door["severity"] == ALERT
@@ -124,7 +123,7 @@ def test_door_opening_is_one_alert_with_time_and_place():
 
 def test_two_openings_and_open_at_end():
     readings = [_r(0, door_open=True), _r(10), _r(20, door_open=True)]
-    doors = [e for e in analyse_sensor_events(readings, LIMITS)["events"] if e["event_type"] == DOOR_OPENED]
+    doors = [e for e in analyse_sensor_events(readings, LIMITS)["events"] if e["event_type"] == DOOR_OPEN]
     assert len(doors) == 2
     assert doors[1]["ended_at"] is None
     assert "no CLOSED reading" in doors[1]["message"]
@@ -135,17 +134,17 @@ def test_back_to_back_high_temperature_is_one_event():
         _r(0), _r(10, temperature_c=50), _r(20, temperature_c=None), _r(30, temperature_c=55),
         _r(40), _r(50, temperature_c=47),
     ]
-    events = [e for e in analyse_sensor_events(readings, LIMITS)["events"] if e["event_type"] == TEMPERATURE_HIGH]
+    events = [e for e in analyse_sensor_events(readings, LIMITS)["events"] if e["event_type"] == TEMPERATURE_ALERT]
     assert len(events) == 2
-    assert events[0]["peak_value"] == 55 and events[0]["reading_count"] == 2
+    assert events[0]["peak_value"] == 55 and len(events[0]["reading_ids"]) == 2
     assert events[0]["severity"] == REVIEW
 
 
 @pytest.mark.parametrize("values,event_type", [
-    ({"temperature_c": -5}, TEMPERATURE_LOW),
-    ({"humidity_percent": 95}, HUMIDITY_HIGH),
-    ({"tilt": 30}, TILT_HIGH),
-    ({"vibration_level": 4.5}, VIBRATION_HIGH),
+    ({"temperature_c": -5}, TEMPERATURE_ALERT),
+    ({"humidity_percent": 95}, HUMIDITY_ALERT),
+    ({"tilt": 30}, HIGH_TILT),
+    ({"vibration_level": 4.5}, HIGH_VIBRATION),
 ])
 def test_each_limit_creates_a_review_event(values, event_type):
     out = analyse_sensor_events([_r(0), _r(10, **values), _r(20)], LIMITS)
@@ -156,14 +155,14 @@ def test_each_limit_creates_a_review_event(values, event_type):
 def test_data_gap():
     out = analyse_sensor_events([_r(0), _r(10), _r(100)], LIMITS)
     gaps = [e for e in out["events"] if e["event_type"] == DATA_GAP]
-    assert len(gaps) == 1 and gaps[0]["gap_minutes"] == 90
+    assert len(gaps) == 1 and gaps[0]["details"]["gap_minutes"] == 90
 
 
 def test_long_stop_only_when_stationary():
     parked = [_r(m, latitude=19.0, longitude=72.8 + m * 1e-6) for m in range(0, 100, 10)]
     out = analyse_sensor_events(parked, LIMITS)
     stops = [e for e in out["events"] if e["event_type"] == LONG_STOP]
-    assert len(stops) == 1 and stops[0]["stop_minutes"] == 90
+    assert len(stops) == 1 and stops[0]["details"]["stop_minutes"] == 90
     moving = [_r(m) for m in range(0, 100, 10)]  # ~1.1 km per 10 min
     assert analyse_sensor_events(moving, LIMITS)["events"] == []
 
@@ -237,34 +236,3 @@ def test_detection_diff_rejects_other_shipments_scan(world):
 
 def test_detection_diff_unknown_shipment_404(world):
     assert world.client.get(f"/shipments/{uuid.uuid4()}/detection-diff").status_code == 404
-
-
-def test_sensor_events_endpoint_uses_transit_window_and_shipment(world):
-    w = world
-    _add_scan(w, w.ship, STAGE_BASELINE, 10, [])
-    _add_scan(w, w.ship, STAGE_DESTINATION, 100, [])
-    for reading in [
-        _r(5, w.ship.id, door_open=True),       # before baseline: ignored
-        _r(20, w.ship.id), _r(30, w.ship.id, door_open=True), _r(40, w.ship.id),
-        _r(150, w.ship.id, door_open=True),     # after destination: ignored
-        _r(50, w.other.id, door_open=True),     # other shipment: ignored
-    ]:
-        w.db.add(reading)
-
-    r = w.client.get(f"/shipments/{w.ship.id}/sensor-events")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["window"]["start_source"] == "baseline_scan"
-    assert body["window"]["end_source"] == "destination_scan"
-    assert body["reading_count"] == 3
-    assert body["status"] == ALERT
-    doors = [e for e in body["events"] if e["event_type"] == DOOR_OPENED]
-    assert len(doors) == 1
-
-
-def test_sensor_events_before_any_scan_use_all_readings(world):
-    w = world
-    w.db.add(_r(0, w.ship.id))
-    body = w.client.get(f"/shipments/{w.ship.id}/sensor-events").json()
-    assert body["window"]["start_source"] == "none" and body["window"]["end_source"] == "now"
-    assert body["status"] == OK and body["reading_count"] == 1

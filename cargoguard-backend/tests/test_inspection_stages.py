@@ -55,6 +55,8 @@ def _matches(obj, crit):
         return actual == expected
     if op is operators.ne:
         return actual != expected
+    if op is operators.in_op:
+        return actual in list(expected)
     raise NotImplementedError(f"operator {op} not supported by FakeSession")
 
 
@@ -90,6 +92,9 @@ class FakeSession:
         return FakeQuery(r for r in self.rows if isinstance(r, model))
 
     def add(self, obj):
+        # Like the real DB: a new row gets its uuid default when saved
+        if hasattr(type(obj), "id") and getattr(obj, "id", None) is None:
+            obj.id = uuid.uuid4()
         if obj not in self.rows:
             self.rows.append(obj)
 

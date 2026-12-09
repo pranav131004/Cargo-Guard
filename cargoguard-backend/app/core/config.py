@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     # Staying within sensor_stop_radius_m for longer than this -> LONG_STOP
     sensor_stop_minutes: float = 60.0
     sensor_stop_radius_m: float = 200.0
+    # Detect and store sensor events after every new reading
+    # (POST /shipments/{id}/sensor-events/process does the same on demand).
+    sensor_events_auto_process: bool = True
 
     # Invoice vs X-ray comparison (extra information only; it never
     # changes the risk score or verdict). YOLO detections below this

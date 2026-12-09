@@ -12,6 +12,7 @@ from sqlalchemy import (
     TIMESTAMP,
     func,
     CheckConstraint,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
@@ -549,3 +550,99 @@ class ShipmentInvoice(Base):
     source = Column(Text, nullable=False, default="manual")  # manual | ocr
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
     updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+# =====================================================
+# SENSOR EVENTS (in-transit security event history)
+# =====================================================
+
+class SensorEvent(Base):
+    """
+    An event found in a shipment's sensor readings (door opening, limit
+    broken, data gap, long stop). Evidence only, never proof of tampering.
+
+    Rows are never deleted by the application. Re-processing the same
+    readings finds the same event_key and does not create a duplicate; it
+    may only EXTEND an event (later end, more supporting readings, higher
+    peak). Officer acknowledgements are stored separately in
+    sensor_event_acknowledgements, so the original evidence is untouched.
+    Needs migration_sensor_events.sql on an existing database.
+    """
+    __tablename__ = "sensor_events"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # "<event_type>:<shipment_id>:<anchor_reading_id>" - unique, stops duplicates
+    event_key = Column(Text, nullable=False)
+
+    shipment_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("shipments.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    container_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("containers.id", ondelete="SET NULL"),
+    )
+    # Reading that started the event (kept even if the reading is deleted)
+    anchor_reading_id = Column(UUID(as_uuid=True), nullable=False)
+
+    event_type = Column(Text, nullable=False)
+    severity = Column(Text, nullable=False)  # ALERT | REVIEW
+    started_at = Column(TIMESTAMP(timezone=True), nullable=False)
+    ended_at = Column(TIMESTAMP(timezone=True))
+    latitude = Column(Numeric)
+    longitude = Column(Numeric)
+    peak_value = Column(Numeric)
+    message = Column(Text, nullable=False)
+    details = Column(JSONB, nullable=False, default=dict)
+    # Supporting evidence: ids of all readings + a copy of their values
+    reading_ids = Column(JSONB, nullable=False, default=list)
+    readings = Column(JSONB, nullable=False, default=list)
+
+    detected_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("event_key", name="uq_sensor_events_event_key"),
+        CheckConstraint(
+            "event_type IN ('DOOR_OPEN', 'HIGH_VIBRATION', 'HIGH_TILT', "
+            "'TEMPERATURE_ALERT', 'HUMIDITY_ALERT', 'DATA_GAP', 'LONG_STOP')",
+            name="ck_sensor_events_type",
+        ),
+        CheckConstraint(
+            "severity IN ('ALERT', 'REVIEW')",
+            name="ck_sensor_events_severity",
+        ),
+    )
+
+
+class SensorEventAcknowledgement(Base):
+    """
+    An officer's note on a sensor event. Append-only: a new row for every
+    acknowledgement, nothing is overwritten.
+      ACKNOWLEDGED - officer has seen and reviewed the event
+      AUTHORISED   - door opening was authorised (DOOR_OPEN only, remarks required)
+    """
+    __tablename__ = "sensor_event_acknowledgements"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("sensor_events.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    officer_id = Column(UUID(as_uuid=True), ForeignKey("officers.id"), nullable=False)
+    action = Column(Text, nullable=False)
+    remarks = Column(Text)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('ACKNOWLEDGED', 'AUTHORISED')",
+            name="ck_sensor_event_ack_action",
+        ),
+        CheckConstraint(
+            "action <> 'AUTHORISED' OR length(trim(coalesce(remarks, ''))) >= 3",
+            name="ck_sensor_event_ack_authorised_remarks",
+        ),
+    )
