@@ -154,3 +154,64 @@ def test_route_passes_reference_bytes_to_ssim(client, monkeypatch):
         files={"image": ("scan.png", b"current", "image/png"), "reference_image": ("ref.png", b"ref", "image/png")},
     )
     assert seen == {"current": b"current", "reference": b"ref"}
+
+
+# ---- ssim_service local change signals ----------------------------------
+
+def test_ssim_service_identical_local_signals(tmp_path):
+    from app.services.ssim_service import compare_xray_images
+
+    img = np.full((240, 320), 180, dtype=np.uint8)
+    cv2.rectangle(img, (40, 40), (140, 140), 90, -1)
+    p1 = tmp_path / "ref.png"
+    p2 = tmp_path / "same.png"
+    cv2.imwrite(str(p1), img)
+    cv2.imwrite(str(p2), img)
+
+    out = compare_xray_images(p1, p2, output_dir=tmp_path / "out")
+    assert out["comparison_status"] == "success"
+    assert out["ssim_score"] == pytest.approx(1.0)
+    assert out["similarity_percentage"] == pytest.approx(100.0)
+    assert out["min_local_ssim"] == pytest.approx(1.0)
+    assert out["largest_region_area_ratio"] == 0.0
+    assert out["changed_region_count"] == 0
+
+
+def test_ssim_service_small_object_flags_local_signals(tmp_path):
+    from app.services.ssim_service import compare_xray_images
+
+    base = np.full((500, 500), 210, dtype=np.uint8)
+    cv2.rectangle(base, (40, 40), (220, 220), 140, -1)
+    added = base.copy()
+    # Small blade-like addition covering <1% of total pixels
+    cv2.rectangle(added, (320, 300), (360, 316), 35, -1)
+
+    p1 = tmp_path / "ref.png"
+    p2 = tmp_path / "added.png"
+    cv2.imwrite(str(p1), base)
+    cv2.imwrite(str(p2), added)
+
+    out = compare_xray_images(p1, p2, output_dir=tmp_path / "out")
+    assert out["comparison_status"] == "success"
+    # Global similarity remains above 90%, yet local signals catch the change
+    assert out["similarity_percentage"] > 90.0
+    assert out["changed_region_count"] >= 1
+    assert out["min_local_ssim"] < 0.5
+    assert 0.0 < out["largest_region_area_ratio"] < 0.05
+    expected_ratio = round(out["difference_regions"][0]["area"] / (500 * 500), 6)
+    assert out["largest_region_area_ratio"] == pytest.approx(expected_ratio)
+
+
+def test_ssim_service_failed_returns_none_local_signals(tmp_path):
+    from app.services.ssim_service import compare_xray_images
+
+    out = compare_xray_images(
+        tmp_path / "missing_a.png",
+        tmp_path / "missing_b.png",
+        output_dir=tmp_path / "out",
+    )
+    assert out["comparison_status"] == "failed"
+    assert out["ssim_score"] is None
+    assert out["min_local_ssim"] is None
+    assert out["largest_region_area_ratio"] is None
+    assert out["error_message"]

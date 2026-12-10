@@ -17,6 +17,8 @@ TEST_CASES = [
     ("case4_removed_object", "base_cargo.png", "case4_removed_object.png"),
     ("case5_brightness_contrast", "base_cargo.png", "case5_brightness_contrast.png"),
     ("case6_different_dimensions", "base_cargo.png", "case6_different_dimensions.png"),
+    ("case7_small_knife_synthetic", "base_cargo.png", "case7_small_knife_synthetic.png"),
+    ("case8_shifted_8x5px", "base_cargo.png", "case8_shifted_8x5px.png"),
 ]
 
 
@@ -34,11 +36,17 @@ def main() -> None:
             output_dir=out_dir,
             prefix=prefix,
         )
+        largest_area = (
+            result["difference_regions"][0]["area"] if result["difference_regions"] else 0.0
+        )
         summary_rows.append(
             {
                 "test_case": prefix,
                 "ssim_score": result["ssim_score"],
                 "similarity_percentage": result["similarity_percentage"],
+                "min_local_ssim": result["min_local_ssim"],
+                "largest_region_area": largest_area,
+                "largest_region_area_ratio": result["largest_region_area_ratio"],
                 "was_resized": result["was_resized"],
                 "original_dimensions": result["original_dimensions"],
                 "changed_region_count": result["changed_region_count"],
@@ -47,10 +55,10 @@ def main() -> None:
             }
         )
         print(
-            f"{prefix:28s} | SSIM={result['ssim_score']:.6f} "
-            f"({result['similarity_percentage']:6.2f}%) | "
-            f"resized={str(result['was_resized']):5s} | "
-            f"regions={result['changed_region_count']}"
+            f"{prefix:28s} | SSIM={result['similarity_percentage']:6.2f}% | "
+            f"min_local={result['min_local_ssim']:7.4f} | "
+            f"regions={result['changed_region_count']:3d} | "
+            f"largest_area={largest_area:7.1f} ({result['largest_region_area_ratio']:.5f})"
         )
 
     summary_path = out_dir / "validation_summary.json"

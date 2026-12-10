@@ -30,6 +30,10 @@ class DifferenceRegionOut(BaseModel):
 class SSIMComparisonResponse(BaseModel):
     ssim_score: float = Field(..., description="Global SSIM score in [-1, 1].")
     similarity_percentage: float = Field(..., description="Similarity scaled to 0-100%.")
+    min_local_ssim: float = Field(..., description="Minimum local SSIM across all patches.")
+    largest_region_area_ratio: float = Field(
+        ..., description="Area of the largest changed region divided by total image pixels."
+    )
     difference_map_path: str = Field(..., description="Saved SSIM difference heatmap path.")
     highlighted_image_path: str = Field(..., description="Saved Image B with bounding boxes.")
     comparison_panel_path: str = Field(..., description="Saved 4-panel visual summary.")
