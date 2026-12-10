@@ -93,3 +93,62 @@ export const IMAGES = {
     "https://commons.wikimedia.org/wiki/Special:FilePath/Container_ship_transits_the_Panama_Canal.jpg?width=1200",
   ],
 };
+
+// =====================================================
+// SHIPMENT LIFECYCLE (backend lifecycle_risk.py / inspection_report.py)
+// =====================================================
+
+export const INSPECTION_STAGES = [
+  { value: "BASELINE_INSPECTION", label: "Baseline (origin)" },
+  { value: "DESTINATION_INSPECTION", label: "Destination (arrival)" },
+];
+
+export const LIFECYCLE_STATUS_META = {
+  REGISTERED: { label: "Registered", tone: "slate" },
+  BASELINE_INSPECTED: { label: "Baseline inspected", tone: "blue" },
+  IN_TRANSIT: { label: "In transit", tone: "blue" },
+  ARRIVED_INSPECTED: { label: "Arrived and inspected", tone: "amber" },
+  DECIDED: { label: "Officer decided", tone: "green" },
+};
+
+// Combined-risk factor levels.
+export const FACTOR_LEVEL_META = {
+  HIGH: { label: "High", tone: "red" },
+  MEDIUM: { label: "Medium", tone: "amber" },
+  LOW: { label: "Low", tone: "blue" },
+  INFO: { label: "Info", tone: "slate" },
+  INCOMPLETE: { label: "Missing evidence", tone: "slate" },
+};
+
+// Per-module check status.
+export const CHECK_STATUS_META = {
+  OK: { label: "OK", tone: "green" },
+  INFO: { label: "Info", tone: "slate" },
+  REVIEW: { label: "Review", tone: "amber" },
+  ALERT: { label: "Alert", tone: "red" },
+  NOT_AVAILABLE: { label: "Not available", tone: "slate" },
+};
+
+export const DIFF_STATUS_META = {
+  NEWLY_DETECTED: { label: "Newly detected", tone: "red" },
+  PERSISTENT: { label: "Persistent", tone: "amber" },
+  NO_LONGER_DETECTED: { label: "No longer detected", tone: "blue" },
+};
+
+export const SENSOR_REVIEW_META = {
+  UNREVIEWED: { label: "Unreviewed", tone: "amber" },
+  ACKNOWLEDGED: { label: "Acknowledged", tone: "blue" },
+  AUTHORISED: { label: "Authorised", tone: "green" },
+};
+
+export const TIMELINE_STATUS_TONE = {
+  COMPLETED: "green",
+  RECORDED: "green",
+  SAFE: "green",
+  IN_PROGRESS: "blue",
+  WAITING: "slate",
+  PENDING: "slate",
+  NOT_STARTED: "slate",
+  SUSPICIOUS: "red",
+  MANUAL_INSPECTION: "amber",
+};

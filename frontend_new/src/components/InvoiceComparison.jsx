@@ -158,7 +158,7 @@ function Extraction({ invoiceUpload, invoiceError, invoiceFileName }) {
   );
 }
 
-function Matching({ comparison }) {
+export function Matching({ comparison }) {
   if (!comparison || comparison.status === "no_invoice") {
     return (
       <p className="flex items-start gap-2 text-sm text-slate-400">

@@ -160,7 +160,15 @@ export const getShipment = (id) =>
 
 // Runs YOLO, the risk engine and (when a reference is given, or the
 // shipment has an earlier scan) the SSIM comparison. Returns AnalysisResult.
-export const uploadScan = (shipmentId, imageFile, referenceFile = null) => {
+// Optional lifecycle fields (backend Step 1):
+//   inspectionStage: "BASELINE_INSPECTION" | "DESTINATION_INSPECTION"
+//   containerId:     container linked to this shipment (else auto)
+export const uploadScan = (
+  shipmentId,
+  imageFile,
+  referenceFile = null,
+  { inspectionStage = null, containerId = null } = {}
+) => {
   const formData = new FormData();
 
   formData.append("shipment_id", shipmentId);
@@ -168,6 +176,14 @@ export const uploadScan = (shipmentId, imageFile, referenceFile = null) => {
 
   if (referenceFile) {
     formData.append("reference_image", referenceFile);
+  }
+
+  if (inspectionStage) {
+    formData.append("inspection_stage", inspectionStage);
+  }
+
+  if (containerId) {
+    formData.append("container_id", containerId);
   }
 
   return apiRequest("/scans/upload", {
@@ -182,6 +198,34 @@ export const getScanResults = (scanId) =>
 // Invoice vs X-ray comparison for a saved scan.
 export const getScanComparison = (scanId) =>
   apiRequest(`/scans/${scanId}/comparison`);
+
+// =====================================================
+// SHIPMENT LIFECYCLE (baseline -> transit -> destination)
+// =====================================================
+
+// Full report: timeline, both scans, detection difference, sensor
+// events and the combined SAFE / SUSPICIOUS / MANUAL_INSPECTION assessment.
+export const getInspectionReport = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/inspection-report`);
+
+export const getDetectionDiff = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/detection-diff`);
+
+export const getSensorEvents = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/sensor-events`);
+
+// Re-checks stored sensor readings and saves any new events (safe to repeat).
+export const processSensorEvents = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/sensor-events/process`, {
+    method: "POST",
+  });
+
+// action: "ACKNOWLEDGED" or "AUTHORISED" (door openings only, remarks required)
+export const acknowledgeSensorEvent = (eventId, action, remarks) =>
+  apiRequest(`/sensor-events/${eventId}/acknowledge`, {
+    method: "POST",
+    body: JSON.stringify({ action, remarks: remarks || null }),
+  });
 
 // =====================================================
 // INVOICES (OCR + Gemini, Gayatri's Invoice AI)

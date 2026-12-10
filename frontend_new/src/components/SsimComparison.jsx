@@ -15,7 +15,7 @@ function Stat({ label, value }) {
   );
 }
 
-function SsimComparison({ comparison }) {
+function SsimComparison({ comparison, note }) {
   if (!comparison) {
     return (
       <div className="flex items-start gap-2 rounded-xl border border-slate-700 bg-[#081a2c] p-4 text-sm text-slate-400">
@@ -69,7 +69,9 @@ function SsimComparison({ comparison }) {
         Compared with{" "}
         {comparison.reference_source === "uploaded"
           ? "the uploaded reference X-ray"
-          : "this shipment's earlier scan"}
+          : comparison.reference_source === "baseline_scan"
+            ? "this shipment's first baseline scan"
+            : "this shipment's earlier scan"}
         {comparison.was_resized ? " (resized to match)" : ""}.
       </div>
 
@@ -123,7 +125,7 @@ function SsimComparison({ comparison }) {
       )}
 
       <p className="text-xs text-slate-500">
-        SSIM is supporting evidence only. It does not change the risk score or verdict.
+        {note || "SSIM is supporting evidence only. It does not change the risk score or verdict."}
       </p>
     </div>
   );
