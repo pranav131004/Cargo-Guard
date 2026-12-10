@@ -5,10 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ScanSearch,
   Plus,
-  Info,
   Loader2,
   AlertTriangle,
-  FlaskConical,
   RotateCcw,
   PackageSearch,
   FileText,
@@ -18,9 +16,14 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
-import { listShipments, uploadScan } from "../services/api";
+import {
+  listShipments,
+  uploadScan,
+  uploadInvoice,
+  storageUrl,
+} from "../services/api";
 import { useToast } from "../context/ToastContext";
-import { DETECTION_IS_MOCK } from "../utils/constants";
+import { INVOICE_ACCEPT } from "../utils/constants";
 import { toList } from "../utils/helpers";
 
 import {
@@ -42,12 +45,22 @@ import RiskScore from "../components/RiskScore";
 import AnalysisMetrics from "../components/AnalysisMetrics";
 import InvoiceComparison from "../components/InvoiceComparison";
 import DecisionPanel from "../components/DecisionPanel";
+import VerdictBanner from "../components/VerdictBanner";
+import RiskExplanation from "../components/RiskExplanation";
+import SsimComparison from "../components/SsimComparison";
 
 const TABS = [
   { id: "detections", label: "Detections" },
-  { id: "risk", label: "Risk assessment" },
-  { id: "documents", label: "Documents" },
+  { id: "risk", label: "Risk & explanation" },
+  { id: "ssim", label: "SSIM comparison" },
+  { id: "documents", label: "Invoice" },
 ];
+
+// What the page shows while each backend step runs.
+const STAGE_TEXT = {
+  invoice: "Step 1 of 2: reading the invoice with OCR and Gemini. This usually takes 30 to 45 seconds...",
+  scan: "Step 2 of 2: running YOLO detection, the risk engine and the SSIM comparison...",
+};
 
 function FileUpload({
   title,
@@ -155,7 +168,10 @@ function Analyze() {
   );
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [stage, setStage] = useState(null); // "invoice" | "scan" | null
   const [analysis, setAnalysis] = useState(null);
+  const [invoiceUpload, setInvoiceUpload] = useState(null);
+  const [invoiceError, setInvoiceError] = useState(null);
   const [analysisPreview, setAnalysisPreview] = useState(null);
   const [error, setError] = useState(null);
 
@@ -238,18 +254,39 @@ function Analyze() {
 
     setError(null);
     setAnalyzing(true);
+    setInvoiceUpload(null);
+    setInvoiceError(null);
 
+    // Step 1: invoice OCR + Gemini. It must run before the scan so the
+    // scan's invoice comparison uses this invoice. A failure here (e.g.
+    // Gemini busy) does not stop the X-ray analysis.
+    let invoiceFailed = null;
     try {
-      // Current backend API accepts only shipment ID and primary X-ray.
-      // Invoice and reference X-ray are retained on the frontend.
-      const result = await uploadScan(shipmentId, file);
+      setStage("invoice");
+      const inv = await uploadInvoice(shipmentId, invoiceFile);
+      setInvoiceUpload(inv);
+    } catch (err) {
+      invoiceFailed = err.message || "Invoice processing failed.";
+      setInvoiceError(invoiceFailed);
+      toast.error(invoiceFailed, "Invoice not read");
+    }
+
+    // Step 2: YOLO + risk engine + SSIM (+ invoice comparison).
+    try {
+      setStage("scan");
+      const result = await uploadScan(shipmentId, file, refXrayFile);
 
       setAnalysis(result);
       setAnalysisPreview(previewUrl);
       setSelectedDetection(null);
       setTab("detections");
 
-      toast.success("X-ray analysis complete", "Scan processed");
+      toast.success(
+        invoiceFailed
+          ? "X-ray analysed. The invoice could not be read; see the Invoice tab."
+          : "X-ray and invoice analysed",
+        "Scan processed"
+      );
     } catch (err) {
       setError(err.message || "Unable to analyze this image.");
 
@@ -259,6 +296,7 @@ function Analyze() {
       );
     } finally {
       setAnalyzing(false);
+      setStage(null);
     }
   };
 
@@ -273,6 +311,8 @@ function Analyze() {
     setPreviewUrl(null);
     setInvoiceFile(null);
     setRefXrayFile(null);
+    setInvoiceUpload(null);
+    setInvoiceError(null);
     setError(null);
     setSelectedDetection(null);
     setTab("detections");
@@ -304,49 +344,6 @@ function Analyze() {
           )
         }
       />
-
-      {DETECTION_IS_MOCK && (
-        <InlineAlert tone="warning">
-          <span className="flex items-start gap-2">
-            <FlaskConical size={16} className="mt-0.5 shrink-0" />
-
-            <span>
-              <strong>Demonstration detector.</strong> The backend currently
-              returns simulated detections. YOLOv8 is not connected yet, so
-              detected objects and risk scores are not real inspection findings.
-            </span>
-          </span>
-        </InlineAlert>
-      )}
-
-      {(invoiceFile || refXrayFile) && (
-        <div className="flex items-start gap-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4 text-sm text-cyan-100">
-          <Info size={17} className="mt-0.5 shrink-0 text-cyan-300" />
-
-          <div>
-            <p className="font-semibold">
-              Supporting files selected
-            </p>
-
-            {invoiceFile && (
-              <p className="mt-1 text-slate-300">
-                Invoice: {invoiceFile.name}
-              </p>
-            )}
-
-            {refXrayFile && (
-              <p className="mt-1 text-slate-300">
-                Reference X-ray: {refXrayFile.name}
-              </p>
-            )}
-
-            <p className="mt-2 text-xs text-slate-400">
-              These files are retained in this page, but invoice OCR and
-              reference-image comparison are not connected to the backend yet.
-            </p>
-          </div>
-        </div>
-      )}
 
       {!analysis && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
@@ -523,7 +520,7 @@ function Analyze() {
                     className="animate-spin text-cyan-300"
                   />
 
-                  Uploading the image and running detection and risk assessment...
+                  {STAGE_TEXT[stage] || "Working..."}
                 </div>
               )}
             </Card>
@@ -544,7 +541,7 @@ function Analyze() {
                   icon={FileText}
                   file={invoiceFile}
                   onChange={setInvoiceFile}
-                  accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                  accept={INVOICE_ACCEPT}
                   required
                 />
 
@@ -560,9 +557,10 @@ function Analyze() {
               </div>
 
               <p className="mt-3 text-xs text-slate-400">
-                The current scan API accepts the primary X-ray only. The
-                invoice and reference X-ray are not uploaded or processed by
-                this API yet.
+                The invoice is read with OCR and Gemini and compared with the
+                YOLO detections. The reference X-ray is used for the SSIM
+                comparison. Without one, the shipment's earlier scan is used
+                if it has one.
               </p>
             </Card>
           </div>
@@ -577,6 +575,12 @@ function Analyze() {
             animate={{ opacity: 1, y: 0 }}
             className="space-y-6"
           >
+            <VerdictBanner
+              verdict={analysis.verdict}
+              reason={analysis.verdict_reason}
+              risk={risk}
+            />
+
             <AnalysisMetrics analysis={analysis} />
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
@@ -598,9 +602,9 @@ function Analyze() {
                 </div>
 
                 <div className="p-4">
-                  {analysisPreview ? (
+                  {analysisPreview || storageUrl(analysis.scan?.image_path) ? (
                     <XrayPreview
-                      src={analysisPreview}
+                      src={analysisPreview || storageUrl(analysis.scan?.image_path)}
                       detections={analysis.detections}
                       selectedId={selectedDetection}
                       onSelect={setSelectedDetection}
@@ -612,8 +616,7 @@ function Analyze() {
                   )}
 
                   <p className="mt-3 text-xs text-slate-500">
-                    This preview uses the image selected in this session.
-                    The backend does not yet expose a URL for stored scan images.
+                    Boxes show the real YOLO detections returned by the backend.
                   </p>
                 </div>
               </Card>
@@ -659,12 +662,20 @@ function Analyze() {
                     />
                   )}
 
+                  {tab === "risk" && !risk && (
+                    <p className="text-sm text-slate-400">
+                      No risk assessment was returned for this scan.
+                    </p>
+                  )}
+
                   {tab === "risk" && risk && (
                     <div className="space-y-5">
                       <RiskScore
                         level={risk.risk_level}
                         score={risk.risk_score}
                       />
+
+                      <RiskExplanation explanation={analysis.explanation} />
 
                       <div>
                         <h3 className="mb-2 text-sm font-semibold text-slate-100">
@@ -712,31 +723,19 @@ function Analyze() {
                     </div>
                   )}
 
+                  {tab === "ssim" && (
+                    <SsimComparison comparison={analysis.ssim_comparison} />
+                  )}
+
                   {tab === "documents" && (
-                    <div className="space-y-4">
-                      <InvoiceComparison
-                        shipment={analysis.shipment}
-                        detections={analysis.detections}
-                        inconsistencies={risk?.inconsistencies || []}
-                        invoiceFileName={invoiceFile?.name}
-                      />
-
-                      {refXrayFile && (
-                        <div className="rounded-xl border border-slate-700 bg-slate-900 p-3">
-                          <p className="text-sm font-semibold text-slate-200">
-                            Reference X-ray selected
-                          </p>
-
-                          <p className="mt-1 text-xs text-slate-400">
-                            {refXrayFile.name}
-                          </p>
-
-                          <p className="mt-2 text-xs text-amber-300">
-                            SSIM comparison is not connected to the backend yet.
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                    <InvoiceComparison
+                      shipment={analysis.shipment}
+                      invoiceUpload={invoiceUpload}
+                      invoiceError={invoiceError}
+                      invoiceFileName={invoiceFile?.name}
+                      comparison={analysis.invoice_comparison}
+                      inconsistencies={risk?.inconsistencies || []}
+                    />
                   )}
                 </div>
               </Card>
