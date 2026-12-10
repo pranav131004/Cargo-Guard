@@ -5,6 +5,7 @@ GET  /shipments/{id}/detection-diff          baseline vs destination YOLO detect
 GET  /shipments/{id}/sensor-events           stored sensor events + acknowledgements
 POST /shipments/{id}/sensor-events/process   detect and store events (safe to retry)
 GET  /sensor-events/{event_id}               one event
+GET  /shipments/{id}/inspection-report       combined report + lifecycle verdict
 POST /sensor-events/{event_id}/acknowledge   officer acknowledges / authorises it
 
 None of these change any risk score or verdict.
@@ -27,6 +28,7 @@ from app.models.models import (
 )
 from app.schemas.lifecycle import (
     DetectionDiffOut,
+    InspectionReportOut,
     ProcessEventsOut,
     SensorEventAckIn,
     SensorEventOut,
@@ -41,6 +43,7 @@ from app.services.detection_diff import (
     PERSISTENT,
     compute_detection_diff,
 )
+from app.services.inspection_report import build_inspection_report
 from app.services.inspection_stages import STAGE_DESTINATION, find_baseline_scan
 from app.services.sensor_event_store import (
     ACK_AUTHORISED,
@@ -277,3 +280,21 @@ def acknowledge_sensor_event(
     except AcknowledgementError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     return get_sensor_event(event_id, db, current_officer)
+
+
+@router.get("/{shipment_id}/inspection-report", response_model=InspectionReportOut)
+def get_inspection_report(
+    shipment_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Combined inspection report for one shipment: overview, lifecycle
+    timeline, invoice, baseline and destination scans (with their own
+    per-scan verdicts), detection difference, SSIM, sensor events, officer
+    decisions, and ONE combined recommendation (SAFE / SUSPICIOUS /
+    MANUAL_INSPECTION) with the factors and rule that produced it.
+    Read-only. The officer records the final decision with POST /inspections.
+    """
+    shipment = _shipment_or_404(db, shipment_id)
+    return build_inspection_report(db, shipment)

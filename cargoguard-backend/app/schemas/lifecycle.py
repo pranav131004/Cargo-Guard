@@ -5,6 +5,9 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel
 
+from app.schemas.invoice import InvoiceComparisonOut, InvoiceOut
+from app.schemas.schemas import InspectionDecisionOut, ScanComparisonOut, ShipmentOut
+
 
 class StageScanOut(BaseModel):
     id: uuid.UUID
@@ -112,3 +115,94 @@ class ProcessEventsOut(BaseModel):
     extended: int
     unchanged: int
     total_events: int
+
+
+# =====================================================
+# COMBINED INSPECTION REPORT (Step 3)
+# =====================================================
+
+class RiskFactorOut(BaseModel):
+    factor_id: str
+    kind: str
+    level: str  # HIGH | MEDIUM | LOW | INFO | INCOMPLETE
+    title: str
+    facts: List[str] = []
+    modules: List[str] = []
+    item_label: Optional[str] = None
+    confidence: Optional[float] = None
+    event_ids: List[str] = []
+
+
+class CheckOut(BaseModel):
+    check: str
+    status: str  # OK | INFO | REVIEW | ALERT | NOT_AVAILABLE
+    result: str
+    data_sources: Optional[str] = None
+    scan: Optional[str] = None
+
+
+class LifecycleAssessmentOut(BaseModel):
+    verdict: str  # SAFE | SUSPICIOUS | MANUAL_INSPECTION
+    suggested_action: str
+    decision_rule: str
+    assessment_stage: str  # NO_SCANS | BASELINE_ONLY | DESTINATION_ONLY | COMPLETE
+    reasons: List[str] = []
+    factors: List[RiskFactorOut] = []
+    checks: List[CheckOut] = []
+    limitations: List[str] = []
+
+
+class ReportScanOut(BaseModel):
+    scan: StageScanOut
+    detections: List[Dict[str, Any]] = []
+    scan_verdict: Optional[str] = None
+    scan_verdict_reason: Optional[str] = None
+    risk_level: Optional[str] = None
+    risk_score: Optional[float] = None
+    ssim_comparison: Optional[ScanComparisonOut] = None
+    invoice_comparison: Optional[InvoiceComparisonOut] = None
+
+
+class TimelineStepOut(BaseModel):
+    stage: str
+    status: str
+    at: Optional[datetime] = None
+    detail: Optional[str] = None
+
+
+class ReportContainerOut(BaseModel):
+    id: uuid.UUID
+    container_number: str
+    status: Optional[str] = None
+    monitoring_mode: Optional[str] = None
+
+
+class ReportSensorsOut(BaseModel):
+    window_start: Optional[datetime] = None
+    window_end: Optional[datetime] = None
+    reading_count: int = 0
+    data_sources: Dict[str, int] = {}
+    events: List[Dict[str, Any]] = []
+    counts: Dict[str, int] = {}
+    note: str
+
+
+class ReportDiffOut(BaseModel):
+    rows: List[DetectionDiffRow] = []
+    note: str
+
+
+class InspectionReportOut(BaseModel):
+    generated_at: datetime
+    shipment: ShipmentOut
+    container: Optional[ReportContainerOut] = None
+    # REGISTERED | BASELINE_INSPECTED | IN_TRANSIT | ARRIVED_INSPECTED | DECIDED
+    lifecycle_status: str
+    timeline: List[TimelineStepOut] = []
+    invoice: Optional[InvoiceOut] = None
+    baseline: Optional[ReportScanOut] = None
+    destination: Optional[ReportScanOut] = None
+    detection_diff: ReportDiffOut
+    sensors: ReportSensorsOut
+    assessment: LifecycleAssessmentOut
+    decisions: List[InspectionDecisionOut] = []

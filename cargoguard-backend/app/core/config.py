@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # (POST /shipments/{id}/sensor-events/process does the same on demand).
     sensor_events_auto_process: bool = True
 
+    # Combined lifecycle assessment (GET /shipments/{id}/inspection-report):
+    # baseline vs destination SSIM similarity (%) below this is an X-ray change.
+    lifecycle_ssim_review_below: float = 90.0
+
     # Invoice vs X-ray comparison (extra information only; it never
     # changes the risk score or verdict). YOLO detections below this
     # confidence are listed as low_confidence and never used to claim
