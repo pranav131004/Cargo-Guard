@@ -19,6 +19,7 @@ from app.models.models import (
     SensorReading,
     DigitalTwinState,
 )
+from app.services.sensor_event_store import process_after_reading
 from app.schemas.schemas import (
     DeviceReadingCreate,
     DeviceReadingOut,
@@ -193,6 +194,11 @@ def create_sensor_reading(
     except Exception:
         db.rollback()
         raise
+
+    # 8. Store any new sensor events (best effort, never fails the request)
+    if settings.sensor_events_auto_process:
+        process_after_reading(db, shipment.id)
+        db.refresh(reading)
 
     return reading
 
@@ -417,8 +423,14 @@ def create_device_reading(
         db.rollback()
         raise
 
-    return DeviceReadingOut(
+    out = DeviceReadingOut(
         reading=reading,
         container_number=container.container_number,
         missing_fields=missing,
     )
+
+    # Store any new sensor events (best effort, never fails the request)
+    if settings.sensor_events_auto_process:
+        process_after_reading(db, assignment.shipment_id)
+
+    return out

@@ -36,11 +36,36 @@ class Settings(BaseSettings):
     verdict_suspicious_confidence: float = 0.5
 
     # SSIM comparison with a reference scan (Ram's ssim-module).
-    # The reference is an image sent with the upload, or else the
-    # shipment's earliest earlier scan. Set ssim_enabled=false to skip it.
+    # The reference is an image sent with the upload; else, for a
+    # DESTINATION_INSPECTION scan, the shipment's first baseline scan; else
+    # (scan without a stage) the shipment's earliest earlier scan.
+    # Set ssim_enabled=false to skip it.
     ssim_enabled: bool = True
     ssim_diff_threshold: int = 50
     ssim_min_area: int = 100
+
+    # In-transit sensor event analysis (GET /shipments/{id}/sensor-events).
+    # Readings outside these limits become events for the officer.
+    # Events are evidence only; tune the limits to your sensors.
+    sensor_temp_min_c: float = 0.0
+    sensor_temp_max_c: float = 45.0
+    sensor_humidity_max_percent: float = 85.0
+    # Tilt in degrees from the MPU6050 (a 1/0 tilt switch never passes 15)
+    sensor_tilt_max: float = 15.0
+    # Vibration in the unit the ESP32 sends (check your firmware)
+    sensor_vibration_max: float = 2.0
+    # No reading for longer than this -> DATA_GAP event
+    sensor_data_gap_minutes: float = 30.0
+    # Staying within sensor_stop_radius_m for longer than this -> LONG_STOP
+    sensor_stop_minutes: float = 60.0
+    sensor_stop_radius_m: float = 200.0
+    # Detect and store sensor events after every new reading
+    # (POST /shipments/{id}/sensor-events/process does the same on demand).
+    sensor_events_auto_process: bool = True
+
+    # Combined lifecycle assessment (GET /shipments/{id}/inspection-report):
+    # baseline vs destination SSIM similarity (%) below this is an X-ray change.
+    lifecycle_ssim_review_below: float = 90.0
 
     # Invoice vs X-ray comparison (extra information only; it never
     # changes the risk score or verdict). YOLO detections below this

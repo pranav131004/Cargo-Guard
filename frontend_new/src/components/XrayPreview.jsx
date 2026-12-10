@@ -2,8 +2,8 @@
 import { humanize } from "../utils/helpers";
 
 // Backend detections use normalized bounding boxes (0-1).
-// Mock detector coordinates represent the TOP-LEFT corner.
-// Use origin="center" if real YOLO output uses center coordinates.
+// The backend converts YOLO's centre boxes to TOP-LEFT x/y
+// (detection_service.py), so the default origin is "top-left".
 
 function toStyle(d, origin) {
   const w = Number(d.bbox_width);

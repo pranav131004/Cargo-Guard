@@ -18,6 +18,7 @@ import History from "./pages/History";
 import Help from "./pages/Help";
 import ContainerMonitoring from "./pages/ContainerMonitoring";
 import OfficerProfile from "./pages/OfficerProfile";
+import ShipmentLifecycle from "./pages/ShipmentLifecycle";
 
 function App() {
   return (
@@ -38,6 +39,7 @@ function App() {
                 <Route path="/" element={<Dashboard />} />
                 <Route path="/dashboard" element={<Dashboard />} />
                 <Route path="/shipments" element={<Shipments />} />
+                <Route path="/shipments/:id" element={<ShipmentLifecycle />} />
                 <Route path="/analyze" element={<Analyze />} />
                 <Route path="/history" element={<History />} />
                 <Route path="/help" element={<Help />} />

@@ -56,6 +56,7 @@ export function AuthProvider({ children }) {
   );
 
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
 
   // ==========================================
   // RESTORE SESSION AFTER PAGE REFRESH
@@ -73,10 +74,18 @@ export function AuthProvider({ children }) {
       .then((data) => {
         setOfficer(data);
         setSessionExpired(false);
+        setServerUnreachable(false);
       })
-      .catch(() => {
-        clearToken();
+      .catch((err) => {
         setOfficer(null);
+
+        // Only a rejected token ends the session. If the server is
+        // down, keep the token so a refresh restores the session.
+        if (err?.status === 401 || err?.status === 403) {
+          clearToken();
+        } else {
+          setServerUnreachable(true);
+        }
       })
       .finally(() => {
         setLoading(false);
@@ -101,6 +110,7 @@ export function AuthProvider({ children }) {
 
     setOfficer(data.officer);
     setSessionExpired(false);
+    setServerUnreachable(false);
 
     return data.officer;
   }, []);
@@ -147,6 +157,7 @@ export function AuthProvider({ children }) {
       login,
       logout,
       sessionExpired,
+      serverUnreachable,
       isAuthenticated: !!officer,
     }),
     [
@@ -155,6 +166,7 @@ export function AuthProvider({ children }) {
       login,
       logout,
       sessionExpired,
+      serverUnreachable,
     ]
   );
 

@@ -13,6 +13,7 @@ import {
   Package,
   Scale,
   Banknote,
+  Route,
 } from "lucide-react";
 
 import { listShipments, getHistory } from "../services/api";
@@ -437,6 +438,16 @@ function Shipments() {
                           <ScanSearch size={13} />
                           Analyze
                         </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            navigate(`/shipments/${s.id}`);
+                          }}
+                          className="ml-2 inline-flex items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/30 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700/60"
+                        >
+                          <Route size={13} />
+                          Lifecycle
+                        </button>
                       </td>
                     </motion.tr>
                   ))}
@@ -472,6 +483,14 @@ function Shipments() {
               onClick={() => setSelected(null)}
             >
               Close
+            </Button>
+
+            <Button
+              variant="secondary"
+              icon={Route}
+              onClick={() => navigate(`/shipments/${selected.id}`)}
+            >
+              Open lifecycle
             </Button>
 
             <Button

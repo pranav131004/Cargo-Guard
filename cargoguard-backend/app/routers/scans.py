@@ -20,6 +20,12 @@ from app.services.detection_service import (
 from app.core.config import settings
 from app.services.risk_engine import assess_risk, decide_verdict
 from app.services.scan_comparison_service import latest_comparison, run_scan_comparison
+from app.services.inspection_stages import (
+    ContainerNotLinkedError,
+    InvalidStageError,
+    normalize_stage,
+    resolve_container_id,
+)
 from app.services.invoice_store import (
     compare_scan_with_invoice,
     comparison_for_scan,
@@ -37,6 +43,8 @@ async def upload_scan(
     shipment_id: uuid.UUID = Form(...),
     image: UploadFile = File(...),
     reference_image: Optional[UploadFile] = File(None),
+    inspection_stage: Optional[str] = Form(None),
+    container_id: Optional[uuid.UUID] = Form(None),
     db: Session = Depends(get_db),
     current_officer: Officer = Depends(get_current_officer),
 ):
@@ -45,12 +53,31 @@ async def upload_scan(
     computes a risk assessment, and returns everything the Analyze.jsx page
     needs in a single response.
 
+    Optional lifecycle fields:
+    - inspection_stage: BASELINE_INSPECTION (first scan, at packing) or
+      DESTINATION_INSPECTION (scan on arrival). A destination scan is SSIM-
+      compared with the shipment's FIRST baseline scan. Leave empty for the
+      old behaviour.
+    - container_id: the container this scan belongs to. Must be assigned to
+      this shipment. If empty, the shipment's active (or latest) container
+      assignment is used.
+
     Detection runs BEFORE the image is stored or any DB row is written, so a
     bad image (400) or a missing model (503) leaves nothing half-saved.
     """
+    try:
+        stage = normalize_stage(inspection_stage)
+    except InvalidStageError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
     shipment = db.query(Shipment).filter(Shipment.id == shipment_id).first()
     if not shipment:
         raise HTTPException(status_code=404, detail="Shipment not found")
+
+    try:
+        scan_container_id = resolve_container_id(db, shipment.id, container_id)
+    except ContainerNotLinkedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
     image_bytes = await image.read()
 
@@ -80,6 +107,8 @@ async def upload_scan(
         image_path=storage_path,
         uploaded_by=current_officer.id,
         status="processing",
+        inspection_stage=stage,
+        container_id=scan_container_id,
     )
     db.add(scan)
     db.commit()

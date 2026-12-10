@@ -96,11 +96,13 @@ async function apiRequest(path, options = {}) {
         .join("; ");
     }
 
-    throw new Error(
+    const error = new Error(
       typeof detail === "string"
         ? detail
         : JSON.stringify(detail)
     );
+    error.status = res.status;
+    throw error;
   }
 
   if (res.status === 204) {
@@ -156,11 +158,33 @@ export const getShipment = (id) =>
 // SCANS / AI ANALYSIS
 // =====================================================
 
-export const uploadScan = (shipmentId, imageFile) => {
+// Runs YOLO, the risk engine and (when a reference is given, or the
+// shipment has an earlier scan) the SSIM comparison. Returns AnalysisResult.
+// Optional lifecycle fields (backend Step 1):
+//   inspectionStage: "BASELINE_INSPECTION" | "DESTINATION_INSPECTION"
+//   containerId:     container linked to this shipment (else auto)
+export const uploadScan = (
+  shipmentId,
+  imageFile,
+  referenceFile = null,
+  { inspectionStage = null, containerId = null } = {}
+) => {
   const formData = new FormData();
 
   formData.append("shipment_id", shipmentId);
   formData.append("image", imageFile);
+
+  if (referenceFile) {
+    formData.append("reference_image", referenceFile);
+  }
+
+  if (inspectionStage) {
+    formData.append("inspection_stage", inspectionStage);
+  }
+
+  if (containerId) {
+    formData.append("container_id", containerId);
+  }
 
   return apiRequest("/scans/upload", {
     method: "POST",
@@ -170,6 +194,74 @@ export const uploadScan = (shipmentId, imageFile) => {
 
 export const getScanResults = (scanId) =>
   apiRequest(`/scans/${scanId}/results`);
+
+// Invoice vs X-ray comparison for a saved scan.
+export const getScanComparison = (scanId) =>
+  apiRequest(`/scans/${scanId}/comparison`);
+
+// =====================================================
+// SHIPMENT LIFECYCLE (baseline -> transit -> destination)
+// =====================================================
+
+// Full report: timeline, both scans, detection difference, sensor
+// events and the combined SAFE / SUSPICIOUS / MANUAL_INSPECTION assessment.
+export const getInspectionReport = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/inspection-report`);
+
+export const getDetectionDiff = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/detection-diff`);
+
+export const getSensorEvents = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/sensor-events`);
+
+// Re-checks stored sensor readings and saves any new events (safe to repeat).
+export const processSensorEvents = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/sensor-events/process`, {
+    method: "POST",
+  });
+
+// action: "ACKNOWLEDGED" or "AUTHORISED" (door openings only, remarks required)
+export const acknowledgeSensorEvent = (eventId, action, remarks) =>
+  apiRequest(`/sensor-events/${eventId}/acknowledge`, {
+    method: "POST",
+    body: JSON.stringify({ action, remarks: remarks || null }),
+  });
+
+// =====================================================
+// INVOICES (OCR + Gemini, Gayatri's Invoice AI)
+// =====================================================
+
+// Saves the extracted items as the shipment's invoice and returns
+// { invoice, document_path, item_warnings, extraction }.
+export const uploadInvoice = (shipmentId, invoiceFile) => {
+  const formData = new FormData();
+  formData.append("file", invoiceFile);
+
+  return apiRequest(`/shipments/${shipmentId}/invoice/upload`, {
+    method: "POST",
+    body: formData,
+  });
+};
+
+export const getInvoice = (shipmentId) =>
+  apiRequest(`/shipments/${shipmentId}/invoice`);
+
+// =====================================================
+// STORED FILES (Supabase Storage)
+// =====================================================
+
+// Backend storage paths look like "<bucket>/<file>". With
+// VITE_SUPABASE_URL set (public bucket) they can be shown directly.
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || "").replace(/\/+$/, "");
+
+export function storageUrl(storagePath) {
+  if (!storagePath || !SUPABASE_URL) return null;
+  if (/^https?:\/\//.test(storagePath)) return storagePath;
+  if (!storagePath.includes("/") || /^[a-zA-Z]:|^\.|^\//.test(storagePath)) {
+    return null; // local-disk fallback path, not reachable from the browser
+  }
+  return `${SUPABASE_URL}/storage/v1/object/public/${storagePath}`;
+}
 
 // =====================================================
 // DASHBOARD

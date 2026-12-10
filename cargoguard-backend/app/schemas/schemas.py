@@ -93,6 +93,9 @@ class ScanOut(BaseModel):
     image_path: str
     status: str
     uploaded_at: datetime
+    # BASELINE_INSPECTION | DESTINATION_INSPECTION | null (no stage given)
+    inspection_stage: Optional[str] = None
+    container_id: Optional[uuid.UUID] = None
 
     class Config:
         from_attributes = True
@@ -133,7 +136,7 @@ class DifferenceRegionOut(BaseModel):
 class ScanComparisonOut(BaseModel):
     """SSIM comparison with a reference image. Pixel boxes are on the current scan."""
     status: str  # "success" | "failed" | "skipped"
-    reference_source: Optional[str] = None  # "uploaded" | "previous_scan"
+    reference_source: Optional[str] = None  # "uploaded" | "previous_scan" | "baseline_scan"
     reference_scan_id: Optional[uuid.UUID] = None
     ssim_score: Optional[float] = None
     similarity_percentage: Optional[float] = None
