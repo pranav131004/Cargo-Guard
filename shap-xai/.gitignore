@@ -1,0 +1,9 @@
+# Keep X-ray datasets, model weights, virtual envs, and generated heatmaps out of Git
+.venv/
+__pycache__/
+*.pt
+*.onnx
+examples/*.png
+examples/*.jpg
+examples/*.jpeg
+outputs/

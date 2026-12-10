@@ -1,0 +1,7 @@
+# Never commit X-ray datasets, virtual environments, or generated output images
+.venv/
+__pycache__/
+opixray_test_images/
+test_images/*.png
+outputs/*
+!outputs/.gitkeep
