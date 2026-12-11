@@ -101,6 +101,13 @@ class FakeSession:
     def commit(self):
         pass
 
+    def flush(self):
+        # The real Session.flush() sends pending rows to the DB inside the
+        # transaction. Here add() already stores rows and gives them their
+        # ids, so there is nothing left to send. scans.upload_scan calls
+        # db.flush() before its final commit.
+        pass
+
     def rollback(self):
         pass
 
