@@ -2,8 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
-  Activity, AlertCircle, Box, CheckCircle2, Clock, Container,
-  DoorClosed, DoorOpen, Droplets, MapPin, RefreshCw, Thermometer,
+  Activity, AlertCircle, AlertTriangle, Box, CheckCircle2, Clock, Container,
+  DoorClosed, DoorOpen, Droplets, Gauge, MapPin, RefreshCw, RotateCcw, Thermometer,
   Wifi, WifiOff, ShieldAlert, ScanSearch, FlaskConical, Cpu,
 } from "lucide-react";
 import {
@@ -30,7 +30,38 @@ import {
   displayValue, formatDateTime, humanize, shortId, toList,
 } from "../utils/helpers";
 
-const REFRESH_MS = 30000;
+// The ESP32 sends a reading every second; refresh the page quietly every 5 s.
+const REFRESH_MS = 5000;
+
+// Fixed decimals, or the fallback when the value is missing.
+function fmt(value, decimals, fallback = "--") {
+  if (value === null || value === undefined || value === "") return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n.toFixed(decimals) : fallback;
+}
+
+// Newest reading in which `key` has a value (one failed DHT22 read should
+// not blank the card).
+function lastValue(readings, key) {
+  const r = readings.find((x) => x[key] !== null && x[key] !== undefined);
+  return r ? { value: r[key], at: r.recorded_at } : { value: null, at: null };
+}
+
+// Sensors missing from one stored reading (same names as the backend).
+function missingSensors(r) {
+  const checks = {
+    temperature: r.temperature_c,
+    humidity: r.humidity_percent,
+    door: r.door_open,
+    "GPS fix": r.latitude != null && r.longitude != null ? true : null,
+    accelerometer: r.accel_x,
+    gyroscope: r.gyro_x,
+    tilt: r.tilt,
+  };
+  return Object.entries(checks).filter(([, v]) => v === null || v === undefined).map(([k]) => k);
+}
+
+const STATUS_TONE = { ONLINE: "green", STALE: "amber", OFFLINE: "red", NO_DEVICE: "slate" };
 
 function MetricCard({ title, value, unit, icon: Icon, description, color, index = 0 }) {
   return (
@@ -68,7 +99,7 @@ function InfoCard({ title, value, icon: Icon }) {
 }
 
 function ConnectionPill({ status }) {
-  const online = status === "online";
+  const online = String(status || "").toUpperCase() === "ONLINE";
   return (
     <span className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-sm font-semibold ${
       online
@@ -76,7 +107,7 @@ function ConnectionPill({ status }) {
         : "border-slate-600 bg-slate-800 text-slate-300"
     }`}>
       {online ? <Wifi size={15} /> : <WifiOff size={15} />}
-      {status || "No device"}
+      {status ? humanize(String(status)).toLowerCase() : "No device"}
     </span>
   );
 }
@@ -144,18 +175,14 @@ function DigitalTwinSection({ digitalTwin, scanLabel }) {
         <InfoCard title="Latest X-ray scan" value={scanLabel} icon={ScanSearch} />
       </div>
 
-      <div className="mt-5 rounded-xl border border-slate-700 bg-slate-950/50 p-4">
-        <p className="text-sm font-semibold text-slate-100">Cargo layout</p>
-        {hasLayout ? (
+      {hasLayout && (
+        <div className="mt-5 rounded-xl border border-slate-700 bg-slate-950/50 p-4">
+          <p className="text-sm font-semibold text-slate-100">Cargo layout</p>
           <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-slate-700 bg-slate-900 p-3 text-xs text-cyan-100">
             {JSON.stringify(layout, null, 2)}
           </pre>
-        ) : (
-          <p className="mt-2 text-sm text-slate-400">
-            No cargo layout data has been stored for this container.
-          </p>
-        )}
-      </div>
+        </div>
+      )}
 
       <p className="mt-4 text-xs text-slate-500">
         Last Digital Twin update: {formatDateTime(digitalTwin?.last_updated_at)}
@@ -184,6 +211,7 @@ function ContainerMonitoring() {
   const [warning, setWarning] = useState("");
 
   const requestRef = useRef(0);
+  const containerIdRef = useRef(null); // container whose data is on screen
 
   useEffect(() => {
     let cancelled = false;
@@ -223,6 +251,13 @@ function ContainerMonitoring() {
 
     if (ticket !== requestRef.current) return;
 
+    if (c.status === "rejected" && !manual && containerIdRef.current === containerId) {
+      // A missed background refresh keeps the data already on screen
+      setWarning(`Live refresh failed (${c.reason?.message || "network error"}); showing the last data received.`);
+      setRefreshing(false);
+      return;
+    }
+
     if (c.status === "rejected") {
       setError(c.reason?.message || "Unable to load container information.");
       setContainer(null);
@@ -233,6 +268,7 @@ function ContainerMonitoring() {
     }
 
     const containerData = c.value;
+    containerIdRef.current = containerId;
     setContainer(containerData);
     setError("");
     setTwinError("");
@@ -274,8 +310,9 @@ function ContainerMonitoring() {
 
     Promise.resolve().then(() => loadMonitoringData(selectedId));
 
+    // Background refresh: quiet (the toast is only for the Refresh button)
     const interval = setInterval(
-      () => loadMonitoringData(selectedId, true),
+      () => loadMonitoringData(selectedId, false),
       REFRESH_MS
     );
 
@@ -297,11 +334,36 @@ function ContainerMonitoring() {
   };
 
   const latest = readings[0] || null;
-  const primaryDevice = devices[0] || null;
+  const isLive = latest?.data_source === "real";
+  // Warn only when the values on screen are not real device readings
+  const isSimulated = Boolean(latest) && !isLive;
 
-  const isSimulated =
-    container?.monitoring_mode === "simulated" ||
-    (latest && latest.data_source !== "real");
+  // The device that sent the latest reading is shown first
+  const primaryDevice =
+    devices.find((d) => d.device_id === latest?.device_id) || devices[0] || null;
+  const otherDevices = devices.filter((d) => d !== primaryDevice);
+  // Live status (ONLINE / STALE / OFFLINE from last_seen) from the Digital Twin
+  const twinDevice = Object.fromEntries(
+    (digitalTwin?.devices || []).map((d) => [d.device_id, d])
+  );
+  const statusOf = (d) =>
+    twinDevice[d?.device_id]?.status || (d?.connection_status || "").toUpperCase() || null;
+  const containerStatus = digitalTwin?.device_status || statusOf(primaryDevice);
+
+  // Newest available value of each sensor
+  const temperature = lastValue(readings, "temperature_c");
+  const humidity = lastValue(readings, "humidity_percent");
+  const vibration = lastValue(readings, "vibration_level");
+  const olderNote = (v) =>
+    v.at && latest && v.at !== latest.recorded_at
+      ? `Latest reading had no value; shown from ${formatDateTime(v.at)}`
+      : null;
+
+  const lastFix = readings.find(
+    (r) => r.gps_valid !== false && r.latitude != null && r.longitude != null
+  );
+  const location = digitalTwin?.last_known_location;
+  const latestMissing = latest ? missingSensors(latest) : [];
 
   const shipmentById = useMemo(
     () => Object.fromEntries(shipments.map((s) => [s.id, s])),
@@ -325,6 +387,7 @@ function ContainerMonitoring() {
           time: new Date(x.recorded_at).toLocaleTimeString([], {
             hour: "2-digit",
             minute: "2-digit",
+            second: "2-digit",
           }),
           temperature: x.temperature_c,
           humidity: x.humidity_percent,
@@ -403,12 +466,9 @@ function ContainerMonitoring() {
           <span className="flex items-start gap-2">
             <FlaskConical size={16} className="mt-0.5 shrink-0" />
             <span>
-              <strong>Simulated monitoring.</strong> This container is in{" "}
-              <strong>{container?.monitoring_mode || "simulated"}</strong> mode.
-              {latest
-                ? <> The latest reading source is <strong>{latest.data_source}</strong>.</>
-                : null}
-              {" "}Values shown are not confirmed live ESP32 hardware readings.
+              <strong>Not live hardware data.</strong> The latest reading source is{" "}
+              <strong>{latest?.data_source}</strong>, so the values shown are not
+              confirmed live ESP32 readings.
             </span>
           </span>
         </InlineAlert>
@@ -428,10 +488,15 @@ function ContainerMonitoring() {
               {displayValue(container?.seal_number)}
             </p>
             <p className="mt-1 text-sm text-slate-400">
-              Monitoring mode:{" "}
-              <span className="font-semibold capitalize text-slate-200">
-                {displayValue(container?.monitoring_mode)}
+              Data:{" "}
+              <span className="font-semibold text-slate-200">
+                {!latest
+                  ? "No readings yet"
+                  : isLive
+                    ? `Live ESP32 readings (${latest.device_id || "device"})`
+                    : `${humanize(latest.data_source)} readings`}
               </span>
+              {" · "}auto-refresh every {REFRESH_MS / 1000} s
             </p>
           </div>
 
@@ -439,7 +504,7 @@ function ContainerMonitoring() {
             <Badge tone="green">
               {humanize(container?.status || "registered")}
             </Badge>
-            <ConnectionPill status={primaryDevice?.connection_status} />
+            <ConnectionPill status={containerStatus} />
           </div>
         </div>
       </Card>
@@ -470,20 +535,20 @@ function ContainerMonitoring() {
           <MetricCard
             index={0}
             title="Temperature"
-            value={latest?.temperature_c ?? "--"}
+            value={fmt(temperature.value, 1)}
             unit="°C"
             icon={Thermometer}
             color="bg-red-500/10 text-red-300"
-            description="Container temperature"
+            description={olderNote(temperature) || "DHT22 container temperature"}
           />
           <MetricCard
             index={1}
             title="Humidity"
-            value={latest?.humidity_percent ?? "--"}
+            value={fmt(humidity.value, 1)}
             unit="%"
             icon={Droplets}
             color="bg-blue-500/10 text-blue-300"
-            description="Relative humidity"
+            description={olderNote(humidity) || "DHT22 relative humidity"}
           />
           <MetricCard
             index={2}
@@ -497,18 +562,114 @@ function ContainerMonitoring() {
             }
             icon={latest?.door_open === true ? DoorOpen : DoorClosed}
             color="bg-amber-500/10 text-amber-300"
-            description="Magnetic door sensor"
+            description="KW12 magnetic door switch"
           />
           <MetricCard
             index={3}
             title="Vibration"
-            value={latest?.vibration_level ?? "--"}
+            value={fmt(vibration.value, 2)}
+            unit="m/s²"
             icon={Activity}
             color="bg-violet-500/10 text-violet-300"
-            description="Recorded vibration level"
+            description={olderNote(vibration) || "Deviation from gravity (0 = still)"}
           />
         </div>
+
+        {digitalTwin?.sensor_data_status && digitalTwin.sensor_data_status !== "AVAILABLE" && (
+          <div className="mt-4">
+            <InlineAlert tone="warning">{digitalTwin.message}</InlineAlert>
+          </div>
+        )}
       </section>
+
+      <Card>
+        <SectionHeader
+          icon={Gauge}
+          title="Motion, tilt and GPS"
+          subtitle="MPU6050 and GPS NEO-6M values from the latest reading"
+          action={
+            latest && (
+              <Badge tone={latest.data_quality === "complete" ? "green" : "amber"}>
+                Data {latest.data_quality || "unverified"}
+              </Badge>
+            )
+          }
+        />
+
+        {!latest ? (
+          <EmptyState icon={Gauge} title="No readings yet" />
+        ) : (
+          <>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <InfoCard
+                title="Accelerometer X / Y / Z (m/s²)"
+                value={`${fmt(latest.accel_x, 2)} / ${fmt(latest.accel_y, 2)} / ${fmt(latest.accel_z, 2)}`}
+                icon={Activity}
+              />
+              <InfoCard
+                title="Gyroscope X / Y / Z (°/s)"
+                value={`${fmt(latest.gyro_x, 2)} / ${fmt(latest.gyro_y, 2)} / ${fmt(latest.gyro_z, 2)}`}
+                icon={RefreshCw}
+              />
+              <InfoCard
+                title="Tilt"
+                value={
+                  latest.tilt != null
+                    ? `${fmt(latest.tilt, 1)}°`
+                    : latest.accel_x != null
+                      ? "Not calculated (container moving)"
+                      : "No accelerometer data"
+                }
+                icon={RotateCcw}
+              />
+              <InfoCard
+                title="GPS"
+                value={
+                  latest.gps_valid === false || latest.latitude == null
+                    ? "No fix (searching satellites)"
+                    : `Fix: ${fmt(latest.latitude, 6)}, ${fmt(latest.longitude, 6)}`
+                }
+                icon={MapPin}
+              />
+            </div>
+
+            <p className="mt-4 text-xs text-slate-400">
+              {latestMissing.length === 0
+                ? "All sensors reported a value in the latest reading."
+                : `Not in the latest reading: ${latestMissing.join(", ")}. ` +
+                  "Data quality is “partial” whenever a sensor value is missing."}
+            </p>
+          </>
+        )}
+      </Card>
+
+      {(digitalTwin?.recent_events || []).length > 0 && (
+        <Card>
+          <SectionHeader
+            icon={AlertTriangle}
+            title="Recent sensor events"
+            subtitle="Alerts detected from this container's readings"
+          />
+          <div className="space-y-2">
+            {digitalTwin.recent_events.slice(0, 5).map((e) => (
+              <div
+                key={e.id}
+                className="flex flex-col gap-1 rounded-xl border border-slate-700 bg-slate-950/50 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-center gap-2">
+                  <Badge tone={e.severity === "ALERT" ? "red" : "amber"}>{e.severity}</Badge>
+                  <span className="font-semibold text-slate-100">{humanize(e.event_type)}</span>
+                  <span className="text-slate-400">{e.message}</span>
+                </div>
+                <span className="whitespace-nowrap text-xs text-slate-500">
+                  {formatDateTime(e.started_at)}
+                  {e.review_status ? ` · ${humanize(e.review_status).toLowerCase()}` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <SectionHeader
@@ -600,22 +761,31 @@ function ContainerMonitoring() {
                   value={primaryDevice.device_type}
                   icon={Cpu}
                 />
-                <InfoCard
-                  title="Connection"
-                  value={primaryDevice.connection_status}
-                  icon={Activity}
-                />
+                <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-4">
+                  <div className="flex items-center gap-2 text-slate-400">
+                    <Activity size={16} className="text-cyan-300" />
+                    <span className="text-sm">Connection</span>
+                  </div>
+                  <div className="mt-2">
+                    <Badge tone={STATUS_TONE[statusOf(primaryDevice)] || "slate"}>
+                      {statusOf(primaryDevice) || "unknown"}
+                    </Badge>
+                  </div>
+                </div>
               </div>
 
               <InfoCard
                 title="Last seen"
-                value={formatDateTime(primaryDevice.last_seen_at)}
+                value={`${formatDateTime(primaryDevice.last_seen_at)} (${timeAgo(primaryDevice.last_seen_at)})`}
                 icon={Clock}
               />
 
-              {devices.length > 1 && (
+              {otherDevices.length > 0 && (
                 <p className="text-xs text-slate-500">
-                  + {devices.length - 1} more device(s) linked to this container.
+                  Also linked:{" "}
+                  {otherDevices
+                    .map((d) => `${d.device_id} (${(statusOf(d) || "unknown").toLowerCase()})`)
+                    .join(", ")}
                 </p>
               )}
             </div>
@@ -648,12 +818,16 @@ function ContainerMonitoring() {
 
           <div className="mt-4">
             <InfoCard
-              title="Container location (coordinates)"
+              title="Last known location"
               value={
-                container?.current_latitude != null &&
-                container?.current_longitude != null
-                  ? `${container.current_latitude}, ${container.current_longitude}`
-                  : "GPS unavailable"
+                location
+                  ? `${fmt(location.latitude, 6)}, ${fmt(location.longitude, 6)}` +
+                    (lastFix
+                      ? ` · GPS fix ${formatDateTime(lastFix.recorded_at)} (${lastFix.data_source})`
+                      : location.recorded_at
+                        ? ` · GPS fix ${formatDateTime(location.recorded_at)}`
+                        : " · stored on the container record, not from a GPS fix")
+                  : "No GPS fix received yet"
               }
               icon={MapPin}
             />
@@ -683,7 +857,7 @@ function ContainerMonitoring() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-left text-sm">
+            <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="bg-slate-950/70 text-xs uppercase tracking-wide text-slate-400">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Time</th>
@@ -691,6 +865,8 @@ function ContainerMonitoring() {
                   <th className="px-5 py-3 font-semibold">Humidity</th>
                   <th className="px-5 py-3 font-semibold">Door</th>
                   <th className="px-5 py-3 font-semibold">Vibration</th>
+                  <th className="px-5 py-3 font-semibold">Tilt</th>
+                  <th className="px-5 py-3 font-semibold">GPS</th>
                   <th className="px-5 py-3 font-semibold">Source</th>
                   <th className="px-5 py-3 font-semibold">Data quality</th>
                 </tr>
@@ -702,10 +878,10 @@ function ContainerMonitoring() {
                       {formatDateTime(x.recorded_at)}
                     </td>
                     <td className="px-5 py-3.5 font-medium text-slate-200">
-                      {x.temperature_c ?? "--"} °C
+                      {fmt(x.temperature_c, 1)} °C
                     </td>
                     <td className="px-5 py-3.5 text-slate-300">
-                      {x.humidity_percent ?? "--"}%
+                      {fmt(x.humidity_percent, 1)}%
                     </td>
                     <td className="px-5 py-3.5 text-slate-300">
                       {x.door_open == null
@@ -715,15 +891,26 @@ function ContainerMonitoring() {
                           : "Closed"}
                     </td>
                     <td className="px-5 py-3.5 text-slate-300">
-                      {x.vibration_level ?? "--"}
+                      {fmt(x.vibration_level, 2)}
+                    </td>
+                    <td className="px-5 py-3.5 text-slate-300">
+                      {x.tilt != null ? `${fmt(x.tilt, 1)}°` : "--"}
+                    </td>
+                    <td className="px-5 py-3.5 text-slate-300">
+                      {x.latitude != null && x.longitude != null ? "Fix" : "No fix"}
                     </td>
                     <td className="px-5 py-3.5">
                       <Badge tone={x.data_source === "real" ? "green" : "blue"}>
                         {x.data_source || "unknown"}
                       </Badge>
                     </td>
-                    <td className="px-5 py-3.5 capitalize text-slate-400">
-                      {x.data_quality || "unverified"}
+                    <td className="px-5 py-3.5 text-slate-400">
+                      <span className="capitalize">{x.data_quality || "unverified"}</span>
+                      {x.data_quality === "partial" && missingSensors(x).length > 0 && (
+                        <span className="block text-xs text-slate-500">
+                          no {missingSensors(x).join(", ")}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -782,26 +969,6 @@ function ContainerMonitoring() {
         </Card>
       )}
 
-      <div className="flex flex-col justify-between gap-2 rounded-xl border border-slate-700 bg-slate-900/70 p-4 text-sm text-slate-400 sm:flex-row">
-        <p>
-          Data source:{" "}
-          <strong className="text-slate-200">
-            {latest?.data_source || "No readings"}
-          </strong>
-        </p>
-        <p>
-          Last reading:{" "}
-          <strong className="text-slate-200">
-            {formatDateTime(latest?.recorded_at)}
-          </strong>
-        </p>
-        <p>
-          Auto-refresh:{" "}
-          <strong className="text-slate-200">
-            {REFRESH_MS / 1000} seconds
-          </strong>
-        </p>
-      </div>
     </div>
   );
 }
