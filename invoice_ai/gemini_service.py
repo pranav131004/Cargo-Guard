@@ -1,26 +1,56 @@
 """Structured invoice extraction with Gemini and conservative fallbacks."""
+
+import logging
 import os
 import time
 from pathlib import Path
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 from pydantic import ValidationError
 
 from invoice_ai.schemas import InvoiceData
 
+logger = logging.getLogger(__name__)
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
+
+RETRIES_PER_MODEL = 2
+DEFAULT_TIMEOUT_SECONDS = 60
 def _get_client():
     """Create the Gemini client only when extraction is requested."""
     api_key = os.getenv("GEMINI_API_KEY")
+
     if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is not configured. Add it to the project root .env file."
+            "GEMINI_API_KEY is not configured. "
+            "Add it to the project root .env file."
         )
-    return genai.Client(api_key=api_key)
 
+    try:
+        timeout_seconds = int(
+            os.getenv(
+                "GEMINI_TIMEOUT_SECONDS",
+                str(DEFAULT_TIMEOUT_SECONDS),
+            )
+        )
 
+        if timeout_seconds <= 0:
+            raise ValueError("Timeout must be greater than zero.")
+
+    except ValueError as exc:
+        raise RuntimeError(
+            "GEMINI_TIMEOUT_SECONDS must be a positive integer."
+        ) from exc
+
+    return genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(
+            timeout=timeout_seconds * 1000
+        ),
+    )
 def _get_model_names():
     primary = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     fallback = os.getenv("GEMINI_FALLBACK_MODEL", "").strip()
@@ -29,8 +59,38 @@ RETRIES_PER_MODEL = 2
 
 
 def is_temporary_error(error):
+    """Identify API errors that may succeed when retried."""
+    status_code = (
+        getattr(error, "status_code", None)
+        or getattr(error, "code", None)
+    )
+
+    if status_code is not None:
+        try:
+            if int(status_code) in (429, 500, 502, 503, 504):
+                return True
+        except (TypeError, ValueError):
+            pass
+
     value = str(error).upper()
-    return any(code in value for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "500", "INTERNAL", "502", "504", "DEADLINE_EXCEEDED"))
+
+    temporary_indicators = (
+        "429",
+        "RESOURCE_EXHAUSTED",
+        "500",
+        "INTERNAL",
+        "502",
+        "503",
+        "UNAVAILABLE",
+        "504",
+        "DEADLINE_EXCEEDED",
+        "TIMEOUT",
+        "TIMED OUT",
+        "CONNECTION RESET",
+        "CONNECTION ERROR",
+    )
+
+    return any(code in value for code in temporary_indicators)
 
 
 
@@ -89,33 +149,97 @@ def parse_gemini_response(response):
     return InvoiceData.model_validate_json(text)
 
 
+
 def extract_invoice_data(ocr_text: str) -> InvoiceData:
+    """Extract invoice data with retries and configured model fallback."""
     if not ocr_text or not ocr_text.strip():
         raise ValueError("OCR text is empty.")
+
     prompt = build_invoice_prompt(ocr_text)
-    last_error = None
+    model_names = _get_model_names()
+
+    if not model_names:
+        raise RuntimeError("No Gemini model is configured.")
+
     client = _get_client()
-    for model_name in _get_model_names():
-        print(f"\nTrying Gemini model: {model_name}")
+    last_error = None
+
+    for model_name in model_names:
+        logger.info("Trying Gemini model: %s", model_name)
+
         for attempt in range(RETRIES_PER_MODEL):
             try:
                 response = client.models.generate_content(
                     model=model_name,
                     contents=prompt,
-                    config={"response_mime_type": "application/json", "response_schema": InvoiceData, "temperature": 0.1},
+                    config={
+                        "response_mime_type": "application/json",
+                        "response_schema": InvoiceData,
+                        "temperature": 0.1,
+                    },
                 )
-                print(f"Gemini extraction successful using {model_name}")
+
                 try:
-                    return parse_gemini_response(response)
+                    invoice_data = parse_gemini_response(response)
                 except (ValidationError, ValueError, TypeError) as exc:
-                    raise RuntimeError(f"Invalid structured response from {model_name}: {exc}") from exc
+                    last_error = exc
+                    logger.warning(
+                        "Invalid structured response from Gemini model %s: %s",
+                        model_name,
+                        exc,
+                    )
+                    # Invalid output is not a transient API failure.
+                    # Try the configured fallback model instead.
+                    break
+
+                logger.info(
+                    "Invoice extraction successful using model: %s",
+                    model_name,
+                )
+                return invoice_data
+
             except Exception as exc:
                 last_error = exc
-                if not is_temporary_error(exc):
-                    raise RuntimeError(f"Gemini extraction failed using {model_name}: {exc}") from exc
-                if attempt < RETRIES_PER_MODEL - 1:
-                    wait = 2 ** (attempt + 1)
-                    print(f"Temporary API error. Retrying in {wait} seconds...")
-                    time.sleep(wait)
-        print(f"{model_name} unavailable; trying fallback model.")
-    raise RuntimeError(f"All configured Gemini models failed. Last error: {last_error}")
+
+                if is_temporary_error(exc):
+                    if attempt < RETRIES_PER_MODEL - 1:
+                        wait_seconds = 2 ** (attempt + 1)
+
+                        logger.warning(
+                            "Temporary Gemini error using %s. "
+                            "Retry %s/%s in %s seconds: %s",
+                            model_name,
+                            attempt + 1,
+                            RETRIES_PER_MODEL - 1,
+                            wait_seconds,
+                            exc,
+                        )
+                        time.sleep(wait_seconds)
+                    else:
+                        logger.warning(
+                            "Gemini model %s failed after %s attempts: %s",
+                            model_name,
+                            RETRIES_PER_MODEL,
+                            exc,
+                        )
+                    continue
+
+                logger.error(
+                    "Permanent Gemini error using model %s: %s",
+                    model_name,
+                    exc,
+                )
+                # Do not retry a permanent error on the same model.
+                break
+
+    model_list = ", ".join(model_names)
+
+    logger.error(
+        "Invoice extraction failed for all configured models: %s",
+        model_list,
+    )
+
+    raise RuntimeError(
+        f"Gemini extraction failed for all configured models. "
+        f"Last error: {last_error}"
+    ) from last_error
