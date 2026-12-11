@@ -1,6 +1,9 @@
-# CargoGuard — SHAP Feasibility Report
+# CargoGuard — SHAP Feasibility & Architecture Report
 
-> **Implementation Status:** **Not implemented.** This document is a feasibility and architecture research report only. No SHAP library or model explanation code has been implemented or tested in CargoGuard yet.
+> **Current Implementation Status (Updated):**
+> 1. **Rule-level risk explanation (`cargoguard-backend/app/services/explanation_service.py`):** Implemented by Pranav using exact Shapley values (`shapley_over_rules`) over the 4 deterministic risk-engine rules. This explains *risk score points*, **not** YOLOv8 image detections.
+> 2. **Offline YOLO detection SHAP (`shap-xai/explain_detection.py`):** Implemented offline using the `shap` library (`shap.Explainer` + `shap.maskers.Image`) to explain **YOLOv8 Model 1 confidence** for a selected detection box. Kept separate from the backend due to inference latency; generating real OPIXray Knife / Scissor / False-positive heatmaps requires local `.pt` weights (`YOLO_MODEL_PATH`) and OPIXray test images.
+> 3. **Tabular TreeSHAP on risk model & Backend SHAP endpoint (Task R7):** **Not implemented** (deferred; applicable only if/when an ML risk model replaces the rule-based risk engine).
 
 ---
 
@@ -79,8 +82,8 @@ Applying pixel-level or image-level SHAP directly onto a YOLOv8 detector is gene
 
 ---
 
-## 6. Recommended Next Steps (When Moving Beyond Feasibility)
+## 6. Recommended Next Steps & Architecture Split
 
-1. Keep the current rule-based [risk_engine.py](file:///c:/Users/ramga/Desktop/5th%20sem/Projects/TY%20Group/Cargo-Guard/cargoguard-backend/app/services/risk_engine.py) for MVP explainability until a labeled historical inspection dataset is collected.
-2. When training an ML risk classifier (e.g., XGBoost/LightGBM), include `ssim_score` and `changed_region_count` alongside YOLO detection and OCR mismatch features.
-3. Add `shap.TreeExplainer` only on that **tabular risk model** — not directly on YOLOv8 pixels.
+1. **Keep backend risk explanations lightweight (`explanation_service.py`):** Continue using exact Shapley values over the 4 rule-engine signals (`shapley_over_rules`) for synchronous `/scans/upload` responses until a trained tabular ML risk model (e.g., XGBoost/LightGBM) replaces `risk_engine.py`, at which point `shap.TreeExplainer` should be added on that tabular risk model (including `ssim_score`, `min_local_ssim`, and `largest_region_area_ratio`).
+2. **Use `shap-xai/explain_detection.py` strictly offline:** Run `shap.Explainer` + `shap.maskers.Image` offline in `shap-xai/.venv` (with `YOLO_MODEL_PATH` weights) for model debugging, report heatmaps (Knife, Scissor, False Positive), and feature auditing — **never** inside synchronous FastAPI upload endpoints (`R7` remains P3 / deferred).
+3. **Consider Eigen-CAM / Grad-CAM if real-time visual heatmaps are ever needed in production:** For low-latency visual saliency inside the live backend, single-pass CAM methods are orders of magnitude faster than perturbation-based image SHAP.

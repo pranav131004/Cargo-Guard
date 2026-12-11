@@ -246,10 +246,16 @@ def compare_xray_images(
         gray_b = _to_grayscale(aligned_b)
 
         score, ssim_map = ssim(gray_a, gray_b, full=True, data_range=255)
+        min_local_ssim = round(float(np.min(ssim_map)), 6)
         diff_u8 = np.clip((1.0 - np.clip(ssim_map, 0.0, 1.0)) * 255.0, 0, 255).astype(
             np.uint8
         )
         regions = _extract_regions(diff_u8, diff_threshold=diff_threshold, min_area=min_area)
+
+        total_pixels = float(gray_a.shape[0] * gray_a.shape[1])
+        largest_region_area_ratio = (
+            round(regions[0].area / total_pixels, 6) if regions and total_pixels > 0 else 0.0
+        )
 
         diff_map_path, highlighted_path, panel_path = _save_visualizations(
             gray_a=gray_a,
@@ -265,6 +271,8 @@ def compare_xray_images(
         return {
             "ssim_score": round(float(score), 6),
             "similarity_percentage": similarity_pct,
+            "min_local_ssim": min_local_ssim,
+            "largest_region_area_ratio": largest_region_area_ratio,
             "difference_map_path": diff_map_path,
             "highlighted_image_path": highlighted_path,
             "comparison_panel_path": panel_path,
@@ -283,6 +291,8 @@ def compare_xray_images(
         return {
             "ssim_score": None,
             "similarity_percentage": None,
+            "min_local_ssim": None,
+            "largest_region_area_ratio": None,
             "difference_map_path": None,
             "highlighted_image_path": None,
             "comparison_panel_path": None,

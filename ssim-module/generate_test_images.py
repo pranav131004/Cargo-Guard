@@ -101,7 +101,20 @@ def main() -> None:
     resized_large = cv2.resize(base, (960, 720), interpolation=cv2.INTER_LINEAR)
     cv2.imwrite(str(out_dir / "case6_different_dimensions.png"), resized_large)
 
-    print(f"Generated 7 synthetic X-ray test images in: {out_dir}")
+    # Case 7: Small synthetic knife-like addition (<1% area, mimics 96.8% global SSIM issue)
+    small_knife = base.copy()
+    cv2.rectangle(small_knife, (365, 290), (425, 304), 30, -1)
+    cv2.rectangle(small_knife, (425, 292), (455, 302), 55, -1)
+    cv2.imwrite(str(out_dir / "case7_small_knife_synthetic.png"), small_knife)
+
+    # Case 8: Small 8x5 pixel translation shift (tests misalignment sensitivity)
+    shift_m = np.float32([[1, 0, 8], [0, 1, 5]])
+    shifted = cv2.warpAffine(
+        base, shift_m, (base.shape[1], base.shape[0]), borderMode=cv2.BORDER_REPLICATE
+    )
+    cv2.imwrite(str(out_dir / "case8_shifted_8x5px.png"), shifted)
+
+    print(f"Generated 9 synthetic X-ray test images in: {out_dir}")
 
 
 if __name__ == "__main__":

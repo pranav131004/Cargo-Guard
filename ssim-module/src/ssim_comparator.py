@@ -121,19 +121,20 @@ def to_bgr(image: np.ndarray) -> np.ndarray:
 
 def compute_ssim_and_diff_map(
     gray_a: np.ndarray, gray_b: np.ndarray
-) -> tuple[float, np.ndarray]:
+) -> tuple[float, float, np.ndarray]:
     """
-    Compute the global SSIM score and a 0-255 difference map.
+    Compute the global SSIM score, minimum local SSIM, and a 0-255 difference map.
 
     In the returned uint8 difference map:
     - 0   means locally identical structure (SSIM = 1.0)
     - 255 means strong structural difference (SSIM <= 0.0)
     """
     score, ssim_map = ssim(gray_a, gray_b, full=True, data_range=255)
+    min_local = float(np.min(ssim_map))
     # Clamp local SSIM to [0, 1] before inverting so 0 = identical, 255 = maximum diff.
     diff_float = 1.0 - np.clip(ssim_map, 0.0, 1.0)
     diff_u8 = np.clip(diff_float * 255.0, 0, 255).astype(np.uint8)
-    return float(score), diff_u8
+    return float(score), min_local, diff_u8
 
 
 def extract_difference_regions(
@@ -297,7 +298,7 @@ def compare_images(
     gray_a = to_grayscale(aligned_a)
     gray_b = to_grayscale(aligned_b)
 
-    score, diff_u8 = compute_ssim_and_diff_map(gray_a, gray_b)
+    score, min_local_ssim, diff_u8 = compute_ssim_and_diff_map(gray_a, gray_b)
     _, regions = extract_difference_regions(
         diff_u8, diff_threshold=diff_threshold, min_area=min_area
     )
@@ -308,6 +309,11 @@ def compare_images(
         stem_b = Path(image2_path).stem
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         prefix = f"{stem_a}_vs_{stem_b}_{timestamp}"
+
+    total_pixels = float(gray_a.shape[0] * gray_a.shape[1])
+    largest_region_area_ratio = (
+        round(regions[0].area / total_pixels, 6) if regions and total_pixels > 0 else 0.0
+    )
 
     similarity_pct = round(max(0.0, min(100.0, score * 100.0)), 2)
     metadata: dict[str, Any] = {
@@ -321,6 +327,8 @@ def compare_images(
         "was_resized": was_resized,
         "ssim_score": round(score, 6),
         "similarity_percentage": similarity_pct,
+        "min_local_ssim": round(min_local_ssim, 6),
+        "largest_region_area_ratio": largest_region_area_ratio,
         "diff_threshold": diff_threshold,
         "min_contour_area": min_area,
         "changed_region_count": len(regions),
