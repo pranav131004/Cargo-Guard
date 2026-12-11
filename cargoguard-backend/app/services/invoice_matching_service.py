@@ -4,8 +4,11 @@ Compare a shipment invoice with what the models saw in the X-ray scan.
 Pure function: no database, no model calls. It never changes the risk
 score or the verdict; it is extra information for the officer.
 
-Wording rules (Phase 1, YOLO only):
-- MATCHED only when YOLO saw that category at or above the threshold.
+Detectors: YOLO (Model 1, knives and scissors) and, when switched on,
+CARGO_MODEL (Model 2, general cargo items such as phones and laptops).
+
+Wording rules:
+- MATCHED only when a detector saw that category at or above its threshold.
 - An item YOLO cannot recognise (laptop, clothes, phone, machinery...)
   is NEEDS_VERIFICATION, never "missing".
 - An item YOLO can recognise but did not see is also NEEDS_VERIFICATION:
@@ -19,7 +22,7 @@ Wording rules (Phase 1, YOLO only):
   shipment's declared weight). Weight is never estimated from the image.
 """
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from app.schemas.invoice import (
     WEIGHT_UNITS_TO_KG,
@@ -34,6 +37,20 @@ from app.schemas.invoice import (
 from app.services.item_categories import CATEGORY_SYNONYMS, canonical_category, checkable_categories
 
 EXPERIMENTAL_SOURCES = {"OPEN_VOCAB"}
+# Trained detectors: their above-threshold boxes can confirm a line
+# (MATCHED) or flag an undeclared item.
+DETECTOR_SOURCES = {"YOLO", "CARGO_MODEL"}
+
+
+def _who(items: List[DetectedItem]) -> str:
+    """'YOLO', 'Model 2 (<name>)' or both, for officer-facing text."""
+    names = []
+    if any(i.source == "YOLO" for i in items):
+        names.append("YOLO")
+    cargo = [i for i in items if i.source == "CARGO_MODEL"]
+    if cargo:
+        names.append(f"Model 2 ({cargo[0].model})")
+    return " and ".join(names) or "A detector"
 
 
 def _weight_kg(weight: Optional[float], unit: Optional[str]) -> Optional[float]:
@@ -54,9 +71,16 @@ def compare_invoice(
     detection_sources: List[str],
     declared_weight_kg: Optional[float] = None,
     weight_tolerance: float = 0.10,
+    extra_checkable: Optional[Iterable[str]] = None,
 ) -> InvoiceComparisonOut:
+    """
+    extra_checkable: categories a detector can see that are not fixed in
+    item_categories.CHECKABLE_BY_SOURCE (Model 2's categories, read from
+    its weights' class names).
+    """
     sources = list(dict.fromkeys(detection_sources))
-    checkable = checkable_categories(sources)
+    model2_categories = sorted(set(extra_checkable or []))
+    checkable = checkable_categories(sources) | set(model2_categories)
 
     strong = [d for d in detected if d.above_threshold and d.source != "CLIP_SCENE"]
     low = [d for d in detected if not d.above_threshold]
@@ -67,7 +91,7 @@ def compare_invoice(
     for d in strong:
         if not d.canonical_name:
             continue
-        if d.source == "YOLO":
+        if d.source in DETECTOR_SOURCES:
             by_cat_yolo[d.canonical_name].append(d)
         elif d.source in EXPERIMENTAL_SOURCES:
             by_cat_exp[d.canonical_name].append(d)
@@ -88,9 +112,11 @@ def compare_invoice(
         if cat and by_cat_yolo.get(cat):
             seen = by_cat_yolo[cat]
             classes = ", ".join(sorted({s.name for s in seen}))
+            by_yolo = any(s.source == "YOLO" for s in seen)
             lines.append(LineResult(
-                **base, status="MATCHED", reason_code="DETECTED_BY_YOLO",
-                reason=f"YOLO saw {len(seen)} object(s) of this kind ({classes}).",
+                **base, status="MATCHED",
+                reason_code="DETECTED_BY_YOLO" if by_yolo else "DETECTED_BY_CARGO_MODEL",
+                reason=f"{_who(seen)} saw {len(seen)} object(s) of this kind ({classes}).",
                 evidence=seen, seen_count=len(seen),
             ))
         elif cat and by_cat_exp.get(cat):
@@ -134,10 +160,10 @@ def compare_invoice(
     for d in strong:
         if d.canonical_name and d.canonical_name in declared_cats:
             continue
-        if d.source == "YOLO":
+        if d.source in DETECTOR_SOURCES:
             undeclared.append(UndeclaredResult(
                 detected=d, status="UNDECLARED",
-                reason=f"YOLO saw {d.name} (confidence {d.confidence:.2f}) "
+                reason=f"{_who([d])} saw {d.name} (confidence {d.confidence:.2f}) "
                        "but the invoice does not declare this kind of item.",
             ))
         elif d.source in EXPERIMENTAL_SOURCES:
@@ -163,7 +189,7 @@ def compare_invoice(
         if cat in qty_by_cat and qty_complete[cat] and len(seen) > qty_by_cat[cat]:
             discrepancies.append(Discrepancy(
                 kind="quantity", item=cat, declared=qty_by_cat[cat], observed=len(seen),
-                message=f"Invoice declares {qty_by_cat[cat]:g} {cat} item(s) but YOLO "
+                message=f"Invoice declares {qty_by_cat[cat]:g} {cat} item(s) but {_who(seen)} "
                         f"saw at least {len(seen)}.",
             ))
 
@@ -192,10 +218,17 @@ def compare_invoice(
             f"Scene hint from {h.model}: image looks similar to '{h.name}' "
             f"(similarity {h.similarity:.2f}). Not a detection; not used for matching."
         )
-    notes.append(
-        "Phase 1 uses only the YOLO model, which recognises 5 kinds of knives and "
-        "scissors. Other goods are marked NEEDS_VERIFICATION, never missing."
-    )
+    if "CARGO_MODEL" in sources:
+        notes.append(
+            "YOLO (Model 1) recognises 5 kinds of knives and scissors. Model 2 "
+            f"recognises: {', '.join(model2_categories) or 'nothing usable'}. "
+            "Other goods are marked NEEDS_VERIFICATION, never missing."
+        )
+    else:
+        notes.append(
+            "Phase 1 uses only the YOLO model, which recognises 5 kinds of knives and "
+            "scissors. Other goods are marked NEEDS_VERIFICATION, never missing."
+        )
 
     summary = ComparisonSummary(
         matched=sum(l.status == "MATCHED" for l in lines),

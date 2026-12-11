@@ -18,6 +18,8 @@ from app.services.detection_service import (
     run_detection,
 )
 from app.core.config import settings
+from app.services.cargo_detection_service import run_cargo_detection
+from app.services.cargo_run_store import get_cargo_run, run_as_dict, save_cargo_run
 from app.services.risk_engine import assess_risk, decide_verdict
 from app.services.scan_comparison_service import latest_comparison, run_scan_comparison
 from app.services.inspection_stages import (
@@ -97,6 +99,11 @@ async def upload_scan(
     except ModelNotAvailableError as exc:
         raise HTTPException(status_code=503, detail=f"Detection model not available: {exc}")
 
+    # Model 2 (general cargo items) runs ALONGSIDE YOLO, only when
+    # CARGO_MODEL_PATH is set. It never raises and never changes the risk
+    # score or verdict; it only feeds the invoice comparison.
+    cargo_run = await run_in_threadpool(run_cargo_detection, image_bytes)
+
     # Upload image to Supabase Storage instead of local disk
     ext = os.path.splitext(image.filename or "")[1] or ".jpg"
     filename = f"{uuid.uuid4()}{ext}"
@@ -119,6 +126,7 @@ async def upload_scan(
         row = Detection(scan_id=scan.id, **d)
         db.add(row)
         detection_rows.append(row)
+    save_cargo_run(db, scan.id, cargo_run)
 
     # Run risk engine
     level, score, reasons, inconsistencies = assess_risk(
@@ -166,7 +174,8 @@ async def upload_scan(
         verdict=verdict,
         verdict_reason=verdict_reason,
         ssim_comparison=ssim_comparison,
-        invoice_comparison=comparison_for_scan(db, shipment, raw_detections),
+        invoice_comparison=comparison_for_scan(db, shipment, raw_detections, cargo_run),
+        cargo_detections=cargo_run,
     )
 
 
@@ -182,6 +191,7 @@ def get_scan_results(
 
     shipment = db.query(Shipment).filter(Shipment.id == scan.shipment_id).first()
     detections = db.query(Detection).filter(Detection.scan_id == scan.id).all()
+    cargo_run = get_cargo_run(db, scan.id)
     risk = (
         db.query(RiskAssessment)
         .filter(RiskAssessment.scan_id == scan.id)
@@ -217,7 +227,8 @@ def get_scan_results(
         verdict=verdict,
         verdict_reason=verdict_reason,
         ssim_comparison=latest_comparison(db, scan.id),
-        invoice_comparison=comparison_for_scan(db, shipment, detections),
+        invoice_comparison=comparison_for_scan(db, shipment, detections, cargo_run),
+        cargo_detections=run_as_dict(cargo_run),
     )
 
 
@@ -228,7 +239,8 @@ def get_invoice_comparison(
     current_officer: Officer = Depends(get_current_officer),
 ):
     """
-    Compare the shipment's invoice with this scan's saved YOLO detections.
+    Compare the shipment's invoice with this scan's saved YOLO detections
+    (plus Model 2's, when Model 2 ran on this scan).
     Always computed from the current invoice, so it reflects later edits.
     Does not change the risk score or verdict.
     """
@@ -247,4 +259,5 @@ def get_invoice_comparison(
         invoice_from_row(row),
         detections,
         shipment.declared_weight_kg if shipment else None,
+        get_cargo_run(db, scan.id),
     )

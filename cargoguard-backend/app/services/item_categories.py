@@ -18,7 +18,8 @@ CATEGORY_SYNONYMS: Dict[str, List[str]] = {
         "kitchen knife", "kitchen knives", "cutlery knife",
     ],
     "scissors": ["scissor", "scissors", "shears"],
-    # Known categories that NO current model can see (Phase 1)
+    # Other known categories. laptop and phone can be seen by Model 2
+    # when it is switched on; the rest by no model yet.
     "laptop": ["laptop", "laptops", "notebook computer", "notebook computers", "macbook"],
     "phone": ["phone", "phones", "mobile", "mobiles", "mobile phone", "mobile phones",
               "smartphone", "smartphones", "cell phone", "cellphone", "handset", "handsets"],
@@ -28,7 +29,17 @@ CATEGORY_SYNONYMS: Dict[str, List[str]] = {
                  "textiles", "jacket", "jackets"],
     "machinery": ["machinery", "machine", "machines", "machine part", "machine parts",
                   "engine", "engines", "pump", "pumps", "gearbox", "motor", "motors"],
-    "electronics": ["electronics", "electronic", "tablet", "tablets", "camera", "cameras",
+    # Categories Model 2 (general cargo items) can see, when it is switched on
+    "tablet": ["tablet", "tablets", "ipad", "ipads", "tablet computer", "tablet computers"],
+    "powerbank": ["power bank", "power banks", "powerbank", "powerbanks",
+                  "portable charger", "portable chargers", "battery pack", "battery packs"],
+    "liquid": ["liquid", "liquids", "bottle", "bottles", "bottled water", "water bottle",
+               "water bottles", "mineral water", "beverage", "beverages", "drink", "drinks",
+               "juice", "liquid container", "liquid containers"],
+    "lighter": ["lighter", "lighters", "cigarette lighter", "cigarette lighters"],
+    "cosmetics": ["cosmetic", "cosmetics", "perfume", "perfumes", "lotion", "lotions",
+                  "shampoo", "makeup", "make-up"],
+    "electronics": ["electronics", "electronic", "camera", "cameras",
                     "television", "tv", "monitor", "monitors", "charger", "chargers"],
     "footwear": ["shoe", "shoes", "footwear", "boot", "boots", "sandal", "sandals"],
     "books": ["book", "books", "paper", "printed matter"],
@@ -41,6 +52,21 @@ CATEGORY_SYNONYMS: Dict[str, List[str]] = {
 CHECKABLE_BY_SOURCE: Dict[str, Set[str]] = {
     "YOLO": {"knife", "scissors"},
 }
+
+# Model 2 class names that the synonym list cannot read by itself
+# (HiXray calls portable chargers PO1 / PO2). Keys are normalised:
+# lower case, letters and digits only.
+CARGO_CLASS_TO_CATEGORY: Dict[str, str] = {
+    "po1": "powerbank",
+    "po2": "powerbank",
+    "portablecharger1": "powerbank",
+    "portablecharger2": "powerbank",
+    "water": "liquid",
+    "nonmetalliclighter": "lighter",
+    "mobilephone": "phone",
+    "liquidcontainer": "liquid",
+}
+
 
 # YOLO (OPIXray) class -> canonical category
 YOLO_CLASS_TO_CATEGORY: Dict[str, str] = {
@@ -77,6 +103,14 @@ def canonical_category(text: Optional[str]) -> Optional[str]:
         if f" {phrase} " in norm:
             return cat
     return None
+
+
+def cargo_class_category(class_name: Optional[str]) -> Optional[str]:
+    """Canonical category for a Model 2 class name (e.g. "PO1" -> "powerbank")."""
+    if not class_name:
+        return None
+    key = "".join(ch for ch in str(class_name).lower() if ch.isalnum())
+    return CARGO_CLASS_TO_CATEGORY.get(key) or canonical_category(str(class_name))
 
 
 def checkable_categories(sources: List[str]) -> Set[str]:

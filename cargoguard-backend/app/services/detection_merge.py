@@ -1,7 +1,10 @@
 """
 Turns model outputs into one list of DetectedItem.
 
-Phase 1: YOLO is the only source. The functions for zero-shot items
+Sources:
+- YOLO: Model 1 (OPIXray, prohibited sharp objects).
+- CARGO_MODEL: Model 2 (general cargo items), when CARGO_MODEL_PATH is set.
+The functions for zero-shot items
 (OWLv2 / CLIP) exist so the structure is ready, but nothing in the app
 calls a zero-shot model yet; only tests build such items by hand.
 
@@ -18,18 +21,20 @@ Rules:
 from typing import Any, Dict, Iterable, List, Optional
 
 from app.schemas.invoice import BBox, DetectedItem
-from app.services.item_categories import canonical_category
+from app.services.item_categories import canonical_category, cargo_class_category
 
 YOLO_MODEL_NAME = "YOLOv8m OPIXray (5 classes)"
 
-SOURCE_PRIORITY = {"YOLO": 0, "OPEN_VOCAB": 1, "CLIP_SCENE": 2}
+SOURCE_PRIORITY = {"YOLO": 0, "CARGO_MODEL": 1, "OPEN_VOCAB": 2, "CLIP_SCENE": 3}
 SCORE_TYPE = {
     "YOLO": "detector_confidence",
+    "CARGO_MODEL": "detector_confidence",
     "OPEN_VOCAB": "open_vocab_score",
     "CLIP_SCENE": "scene_similarity",
 }
 VALIDATION = {
     "YOLO": "validated_on_baggage",
+    "CARGO_MODEL": "trained_detector",
     "OPEN_VOCAB": "experimental",
     "CLIP_SCENE": "scene_hint",
 }
@@ -69,6 +74,39 @@ def yolo_to_items(detections: Iterable[Any], min_confidence: float) -> List[Dete
             above_threshold=above,
             notes=None if above else (
                 f"YOLO confidence {conf:.2f} is below the invoice-matching "
+                f"threshold {min_confidence:.2f}; shown for review only."
+            ),
+        ))
+    return items
+
+
+def cargo_to_items(detections: Iterable[Any], min_confidence: float, model_name: str) -> List[DetectedItem]:
+    """Model 2 detections (dicts stored in cargo_model_runs) -> DetectedItem."""
+    items = []
+    for d in detections:
+        label = str(_get(d, "item_label"))
+        conf = float(_get(d, "confidence") or 0.0)
+        w, h = _get(d, "bbox_width"), _get(d, "bbox_height")
+        bbox = None
+        if w is not None and h is not None:
+            bbox = BBox(
+                x=float(_get(d, "bbox_x") or 0), y=float(_get(d, "bbox_y") or 0),
+                width=float(w), height=float(h),
+            )
+        above = conf >= min_confidence
+        items.append(DetectedItem(
+            name=label,
+            canonical_name=_get(d, "canonical_name") or cargo_class_category(label),
+            source="CARGO_MODEL",
+            model=model_name,
+            score_type=SCORE_TYPE["CARGO_MODEL"],
+            confidence=round(conf, 4),
+            bbox=bbox,
+            is_prohibited=False,
+            validation_status=VALIDATION["CARGO_MODEL"],
+            above_threshold=above,
+            notes=None if above else (
+                f"Model 2 confidence {conf:.2f} is below the invoice-matching "
                 f"threshold {min_confidence:.2f}; shown for review only."
             ),
         ))

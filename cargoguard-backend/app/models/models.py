@@ -646,3 +646,35 @@ class SensorEventAcknowledgement(Base):
             name="ck_sensor_event_ack_authorised_remarks",
         ),
     )
+
+
+# =====================================================
+# MODEL 2 RUNS (general cargo items, one row per scan)
+# =====================================================
+
+class CargoModelRun(Base):
+    """
+    Output of Model 2 (general cargo items) for one scan. Kept apart from
+    `detections` (Model 1, prohibited items) so the risk score, verdict and
+    baseline/destination diff never see it. Used only for invoice matching.
+    """
+    __tablename__ = "cargo_model_runs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    scan_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("scans.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    status = Column(Text, nullable=False)                        # "completed" | "failed"
+    model_name = Column(Text, nullable=False)
+    class_names = Column(JSONB, nullable=False, default=list)    # the model's own class names
+    categories = Column(JSONB, nullable=False, default=list)     # invoice categories it can see
+    detections = Column(JSONB, nullable=False, default=list)     # boxes, same shape as detections + canonical_name
+    error_message = Column(Text)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("status IN ('completed', 'failed')", name="ck_cargo_model_runs_status"),
+    )

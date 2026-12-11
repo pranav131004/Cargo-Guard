@@ -30,6 +30,20 @@ class Settings(BaseSettings):
     yolo_img_size: int = 640
     yolo_device: str = ""
 
+    # Model 2: general cargo items (phones, laptops, tablets, power banks,
+    # liquids, lighters...). Runs ALONGSIDE the YOLO model above, never
+    # instead of it. Used only for invoice matching: it never changes the
+    # risk score, the verdict or the prohibited-item screening.
+    # cargo_model_path: full path to the Model 2 .pt file. Empty = Model 2 off.
+    # cargo_model_name: name shown to officers, e.g.
+    #   "HiXray YOLOv8-L (pretrained stand-in)" or "LDXray YOLOv8-L (fine-tuned)".
+    cargo_model_path: str = ""
+    cargo_model_name: str = ""
+    cargo_model_conf_threshold: float = 0.25
+    # Model 2 detections below this are listed as low_confidence and never
+    # used to claim a match or an undeclared item.
+    invoice_cargo_min_confidence: float = 0.5
+
     # Final screening verdict (SAFE / SUSPICIOUS / MANUAL_INSPECTION).
     # A prohibited item at or above this confidence makes the scan SUSPICIOUS;
     # below it (but still detected) the scan goes to MANUAL_INSPECTION.

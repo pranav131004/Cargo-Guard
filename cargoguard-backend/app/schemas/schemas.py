@@ -155,6 +155,30 @@ class ScanComparisonOut(BaseModel):
 # COMBINED ANALYSIS RESPONSE
 # =====================================================
 
+class CargoDetectionOut(BaseModel):
+    """One Model 2 box. Same box format as DetectionOut."""
+    item_label: str
+    canonical_name: Optional[str] = None
+    confidence: float
+    bbox_x: float
+    bbox_y: float
+    bbox_width: float
+    bbox_height: float
+
+
+class CargoModelRunOut(BaseModel):
+    """
+    Model 2 (general cargo items) result for a scan. Used only for invoice
+    matching; it never changes the risk score or the verdict.
+    """
+    status: str                      # "completed" | "failed"
+    model_name: str
+    categories: List[str] = []       # invoice categories this model can see
+    class_names: List[str] = []
+    detections: List[CargoDetectionOut] = []
+    error: Optional[str] = None
+
+
 class AnalysisResult(BaseModel):
     scan: ScanOut
     # Why the risk score is what it is (Shapley values over the rules)
@@ -171,6 +195,8 @@ class AnalysisResult(BaseModel):
     # Invoice vs X-ray comparison (null if the shipment has no invoice).
     # Extra information only: it never changes risk_score or verdict.
     invoice_comparison: Optional[InvoiceComparisonOut] = None
+    # Model 2 output (null when Model 2 is off or did not run on this scan)
+    cargo_detections: Optional[CargoModelRunOut] = None
 
 
 # =====================================================

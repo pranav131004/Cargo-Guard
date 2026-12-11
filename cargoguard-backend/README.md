@@ -80,6 +80,38 @@ Run the unit tests (no database or weights needed):
 python -m pytest tests -v
 ```
 
+## Model 2 (general cargo items)
+
+Model 2 runs **next to** the YOLO model above, never instead of it.
+
+- Model 1 (`YOLO_MODEL_PATH`, OPIXray): prohibited knives and scissors.
+  Drives the risk score and the verdict, exactly as before.
+- Model 2 (`CARGO_MODEL_PATH`): ordinary goods such as phones, laptops,
+  tablets, power banks, liquids and lighters. Used **only** to check invoice
+  lines. It never changes the risk score, the verdict or the
+  baseline/destination diff. Invoice lines no model can see stay
+  NEEDS_VERIFICATION ("not verified"), never "missing".
+
+Setup:
+1. Run `migration_cargo_model_runs.sql` once in the Supabase SQL editor
+   (adds the new `cargo_model_runs` table; nothing existing changes).
+2. In `.env` set:
+   ```
+   CARGO_MODEL_PATH=C:\CargoGuard_models\model2_hixray_pretrained\best.pt
+   CARGO_MODEL_NAME=HiXray YOLOv8-L (pretrained stand-in)
+   ```
+3. Restart the server. When the LDXray fine-tuned weights are ready, change
+   both lines and restart. No code change: the categories Model 2 can check
+   are read from the weights' own class names.
+
+Leave `CARGO_MODEL_PATH` empty to switch Model 2 off. If its weights are
+missing or broken, scans still upload; the response shows
+`cargo_detections.status = "failed"` and matching uses YOLO only.
+
+The scan response has a new `cargo_detections` field (Model 2 boxes, same box
+format). `invoice_comparison.detection_sources` shows `["YOLO", "CARGO_MODEL"]`
+when Model 2 ran.
+
 ## Folder structure
 
 ```

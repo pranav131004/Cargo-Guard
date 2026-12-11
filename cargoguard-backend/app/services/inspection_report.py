@@ -30,6 +30,7 @@ from app.services.inspection_stages import (
     find_baseline_scan,
     resolve_container_id,
 )
+from app.services.cargo_run_store import get_cargo_run
 from app.services.invoice_store import comparison_for_scan, get_invoice
 from app.services.lifecycle_risk import LifecycleEvidence, assess_lifecycle
 from app.services.risk_engine import decide_verdict
@@ -93,7 +94,7 @@ def _scan_section(db: Session, scan: Optional[Scan], shipment: Shipment) -> Opti
         "risk_level": risk.risk_level if risk else None,
         "risk_score": float(risk.risk_score) if risk else None,
         "ssim_comparison": latest_comparison(db, scan.id),
-        "invoice_comparison": comparison_for_scan(db, shipment, detections),
+        "invoice_comparison": comparison_for_scan(db, shipment, detections, get_cargo_run(db, scan.id)),
     }
 
 
