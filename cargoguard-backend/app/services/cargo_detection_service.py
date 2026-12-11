@@ -14,10 +14,11 @@ Settings (.env):
     CARGO_MODEL_NAME   name shown to officers
     CARGO_MODEL_CONF_THRESHOLD  detector threshold (default 0.25)
 
-Today the path can point at the pretrained HiXray YOLOv8-L weights as a
-stand-in. When the LDXray fine-tune is ready, change CARGO_MODEL_PATH and
-CARGO_MODEL_NAME and restart; no code change is needed, because the
-categories the model can see are read from the weights' own class names.
+Model 2 is YOLOv8 fine-tuned on an LDXray subset (6 classes: Mobile_Phone,
+Powerbank, Laptop, Tablet, Liquid_Container, Nonmetallic_Lighter). To use
+other weights, change CARGO_MODEL_PATH and CARGO_MODEL_NAME and restart; no
+code change is needed, because the categories the model can see are read
+from the weights' own class names.
 
 A Model 2 problem (missing file, load error, crash) never fails a scan
 upload: the run is returned with status "failed" and an error message, and

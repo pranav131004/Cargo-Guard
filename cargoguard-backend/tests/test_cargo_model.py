@@ -2,7 +2,7 @@
 Tests for Model 2 (general cargo items), which runs ALONGSIDE YOLO.
 
 No real weights needed. An optional test runs the real Model 2 weights:
-    set CARGO_TEST_WEIGHTS=C:\\CargoGuard_models\\model2_hixray_pretrained\\best.pt
+    set CARGO_TEST_WEIGHTS=C:\\CargoGuard_models\\model2\\cargo_model2_best.pt
     set CARGO_TEST_IMAGE=C:\\path\\to\\xray.jpg
     python -m pytest tests\\test_cargo_model.py -v
 """
@@ -47,7 +47,7 @@ def _reset(monkeypatch):
     cds.reset_model_cache()
 
 
-def _enable(monkeypatch, names=HIXRAY_NAMES, boxes=None, name="HiXray stand-in"):
+def _enable(monkeypatch, names=HIXRAY_NAMES, boxes=None, name="LDXray YOLOv8"):
     boxes = boxes or _Boxes([[10, 10, 110, 60]], [0.88], [4])
     monkeypatch.setattr(settings, "cargo_model_path", "C:/fake/model2.pt")
     monkeypatch.setattr(settings, "cargo_model_name", name)
@@ -65,7 +65,7 @@ def cargo_det(label, conf, cat):
 
 
 def run(dets, categories=("laptop", "lighter", "phone", "powerbank", "tablet"), status="completed"):
-    return {"status": status, "model_name": "HiXray stand-in", "class_names": [],
+    return {"status": status, "model_name": "LDXray YOLOv8", "class_names": [],
             "categories": list(categories), "detections": dets, "error": None}
 
 
@@ -112,7 +112,7 @@ def test_model2_run_gives_boxes_and_categories(monkeypatch):
     _enable(monkeypatch)
     r = cds.run_cargo_detection(_png_bytes(200, 100))
     assert r["status"] == "completed"
-    assert r["model_name"] == "HiXray stand-in"
+    assert r["model_name"] == "LDXray YOLOv8"
     assert "laptop" in r["categories"] and "cosmetics" in r["categories"]
     [d] = r["detections"]
     assert d["item_label"] == "Laptop" and d["canonical_name"] == "laptop"
@@ -156,7 +156,7 @@ def test_model2_confirms_lines_yolo_cannot():
     assert line(r, "Kitchen knives").reason_code == "DETECTED_BY_YOLO"
     lap = line(r, "Laptops")
     assert lap.status == "MATCHED" and lap.reason_code == "DETECTED_BY_CARGO_MODEL"
-    assert "Model 2 (HiXray stand-in)" in lap.reason
+    assert "Model 2 (LDXray YOLOv8)" in lap.reason
     # Model 2 can see power banks but did not: not detected, never "missing"
     pb = line(r, "Power banks")
     assert pb.status == "NEEDS_VERIFICATION" and pb.reason_code == "NOT_DETECTED"
@@ -194,7 +194,7 @@ def test_failed_model2_run_falls_back_to_yolo_only():
 
 
 def test_saved_db_row_works_like_fresh_result():
-    row = CargoModelRun(scan_id=uuid.uuid4(), status="completed", model_name="HiXray stand-in",
+    row = CargoModelRun(scan_id=uuid.uuid4(), status="completed", model_name="LDXray YOLOv8",
                         class_names=[], categories=["laptop"], detections=[cargo_det("Laptop", 0.9, "laptop")])
     r = compare_scan_with_invoice(INVOICE, [], cargo_run=row)
     assert line(r, "Laptops").status == "MATCHED"
@@ -217,7 +217,7 @@ def test_store_and_load_run():
     db = SavepointSession()
     scan_id = uuid.uuid4()
     assert save_cargo_run(db, scan_id, run([cargo_det("Laptop", 0.9, "laptop")])) is True
-    assert get_cargo_run(db, scan_id).model_name == "HiXray stand-in"
+    assert get_cargo_run(db, scan_id).model_name == "LDXray YOLOv8"
     assert get_cargo_run(db, uuid.uuid4()) is None
 
 

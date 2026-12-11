@@ -97,12 +97,15 @@ Setup:
    (adds the new `cargo_model_runs` table; nothing existing changes).
 2. In `.env` set:
    ```
-   CARGO_MODEL_PATH=C:\CargoGuard_models\model2_hixray_pretrained\best.pt
-   CARGO_MODEL_NAME=HiXray YOLOv8-L (pretrained stand-in)
+   CARGO_MODEL_PATH=C:\CargoGuard_models\model2\cargo_model2_best.pt
+   CARGO_MODEL_NAME=LDXray YOLOv8 (fine-tuned, 6 classes)
    ```
-3. Restart the server. When the LDXray fine-tuned weights are ready, change
-   both lines and restart. No code change: the categories Model 2 can check
-   are read from the weights' own class names.
+   Model 2 is YOLOv8 fine-tuned on an LDXray subset with 6 classes:
+   Mobile_Phone, Powerbank, Laptop, Tablet, Liquid_Container,
+   Nonmetallic_Lighter.
+3. Restart the server. To swap in newer weights later, change both lines and
+   restart. No code change: the categories Model 2 can check are read from
+   the weights' own class names.
 
 Leave `CARGO_MODEL_PATH` empty to switch Model 2 off. If its weights are
 missing or broken, scans still upload; the response shows

@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     # risk score, the verdict or the prohibited-item screening.
     # cargo_model_path: full path to the Model 2 .pt file. Empty = Model 2 off.
     # cargo_model_name: name shown to officers, e.g.
-    #   "HiXray YOLOv8-L (pretrained stand-in)" or "LDXray YOLOv8-L (fine-tuned)".
+    #   "LDXray YOLOv8 (fine-tuned, 6 classes)".
     cargo_model_path: str = ""
     cargo_model_name: str = ""
     cargo_model_conf_threshold: float = 0.25

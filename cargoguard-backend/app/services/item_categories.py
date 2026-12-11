@@ -53,8 +53,10 @@ CHECKABLE_BY_SOURCE: Dict[str, Set[str]] = {
     "YOLO": {"knife", "scissors"},
 }
 
-# Model 2 class names that the synonym list cannot read by itself
-# (HiXray calls portable chargers PO1 / PO2). Keys are normalised:
+# Model 2 class names that the synonym list cannot read by itself.
+# Model 2 is LDXray (Mobile_Phone, Liquid_Container, Nonmetallic_Lighter...).
+# The po1 / po2 / water entries are kept so older HiXray-style weights still
+# map (HiXray calls portable chargers PO1 / PO2). Keys are normalised:
 # lower case, letters and digits only.
 CARGO_CLASS_TO_CATEGORY: Dict[str, str] = {
     "po1": "powerbank",
