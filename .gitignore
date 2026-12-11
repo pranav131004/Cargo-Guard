@@ -42,3 +42,6 @@ venv/
 
 # Test caches
 .pytest_cache/
+
+# ESP32 firmware secrets (Wi-Fi password, device key)
+firmware/**/secrets.h
