@@ -18,7 +18,6 @@ import {
   listContainers,
   listIoTDevices,
   listShipments,
-  DEMO_CONTAINER_ID,
 } from "../services/api";
 
 import { useToast } from "../context/ToastContext";
@@ -62,6 +61,27 @@ function missingSensors(r) {
 }
 
 const STATUS_TONE = { ONLINE: "green", STALE: "amber", OFFLINE: "red", NO_DEVICE: "slate" };
+
+// Remember the officer's container choice in this browser (best effort)
+const SELECTED_KEY = "cargoguard:selectedContainer";
+function rememberedContainer() {
+  try { return localStorage.getItem(SELECTED_KEY); } catch { return null; }
+}
+function rememberContainer(id) {
+  try { localStorage.setItem(SELECTED_KEY, id); } catch { /* storage unavailable */ }
+}
+
+// Last selected container if it still exists, else the container whose
+// device was seen most recently, else the newest container.
+function pickContainer(list, devices) {
+  const ids = new Set(list.map((c) => c.id));
+  const saved = rememberedContainer();
+  if (saved && ids.has(saved)) return saved;
+  const recent = devices
+    .filter((d) => d.container_id && ids.has(d.container_id) && d.last_seen_at)
+    .sort((a, b) => new Date(b.last_seen_at) - new Date(a.last_seen_at))[0];
+  return recent ? recent.container_id : list[0]?.id ?? null;
+}
 
 function MetricCard({ title, value, unit, icon: Icon, description, color, index = 0 }) {
   return (
@@ -213,19 +233,27 @@ function ContainerMonitoring() {
   const requestRef = useRef(0);
   const containerIdRef = useRef(null); // container whose data is on screen
 
+  const [listError, setListError] = useState("");
+  const [listAttempt, setListAttempt] = useState(0);
+
+  // Container list from the backend (no hard-coded container): open the one
+  // last selected, else the one whose device reported most recently.
   useEffect(() => {
     let cancelled = false;
 
-    listContainers()
-      .then((data) => {
+    Promise.all([listContainers(), listIoTDevices().catch(() => [])])
+      .then(([data, deviceData]) => {
         if (cancelled) return;
         const list = toList(data);
         setContainers(list);
-        const preferred = list.find((c) => c.id === DEMO_CONTAINER_ID) || list[0];
-        setSelectedId(preferred ? preferred.id : DEMO_CONTAINER_ID);
+        setListError("");
+        setSelectedId(pickContainer(list, toList(deviceData)));
+        if (list.length === 0) setLoading(false);
       })
-      .catch(() => {
-        if (!cancelled) setSelectedId(DEMO_CONTAINER_ID);
+      .catch((err) => {
+        if (cancelled) return;
+        setListError(err?.message || "Unable to load the container list.");
+        setLoading(false);
       })
       .finally(() => {
         if (!cancelled) setContainersLoading(false);
@@ -234,7 +262,7 @@ function ContainerMonitoring() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [listAttempt]);
 
   const loadMonitoringData = useCallback(async (containerId, manual = false) => {
     if (!containerId) return;
@@ -328,6 +356,7 @@ function ContainerMonitoring() {
   };
 
   const switchContainer = (id) => {
+    rememberContainer(id);
     setRefreshing(true);
     setLoading(true);
     setSelectedId(id);
@@ -403,7 +432,40 @@ function ContainerMonitoring() {
     ? shortId(digitalTwin.latest_scan_id)
     : "No scan linked";
 
-  if (containersLoading || (loading && !container && !error)) {
+  if (containersLoading) {
+    return <LoadingSpinner label="Loading container monitoring data..." />;
+  }
+
+  if (listError || containers.length === 0) {
+    return (
+      <div className="space-y-5">
+        <PageHeader
+          icon={Container}
+          title="Smart Container Monitoring"
+          subtitle="CargoGuard digital twin and IoT monitoring"
+        />
+        {listError ? (
+          <ErrorState
+            title="Unable to load containers"
+            message={listError}
+            onRetry={() => {
+              setContainersLoading(true);
+              setLoading(true);
+              setListAttempt((n) => n + 1);
+            }}
+          />
+        ) : (
+          <EmptyState
+            icon={Container}
+            title="No containers registered"
+            description="Register a container (POST /containers) to start monitoring."
+          />
+        )}
+      </div>
+    );
+  }
+
+  if (loading && !container && !error) {
     return <LoadingSpinner label="Loading container monitoring data..." />;
   }
 

@@ -323,13 +323,3 @@ export const getContainerSensorReadings = (
 // Get Digital Twin state for a specific container
 export const getDigitalTwin = (containerId) =>
   apiRequest(`/containers/${containerId}/digital-twin`);
-
-// =====================================================
-// SMART CONTAINER CONSTANTS
-// =====================================================
-
-// CG-CON-002 used for our current prototype
-export const DEMO_CONTAINER_ID =
-  "6e910767-c095-4e32-9e4e-6fd979233fc4";
-
-export const DEMO_DEVICE_ID = "SIM-ESP32-001";
