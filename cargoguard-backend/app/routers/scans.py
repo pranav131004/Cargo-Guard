@@ -10,7 +10,14 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_officer
 from app.database import get_db
-from app.models.models import Detection, Officer, RiskAssessment, Scan, Shipment
+from app.models.models import (
+    Detection,
+    Officer,
+    RiskAssessment,
+    Scan,
+    ScanComparison,
+    Shipment,
+)
 from app.schemas.schemas import AnalysisResult
 from app.services.explanation_service import detections_as_dicts, explain_risk
 from app.services.detection_service import (
@@ -43,12 +50,103 @@ from app.services.invoice_store import (
     invoice_from_row,
 )
 from app.schemas.invoice import InvoiceComparisonOut
-from app.services.storage_service import upload_file
+from app.services.storage_service import delete_file, upload_file
 
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/scans", tags=["scans"])
+
+SCAN_SAVE_ERROR = "Could not save the scan results to the database."
+
+
+# The failure helpers below receive the scan's id and X-ray path as plain
+# values captured right after the scan was first saved. After a failed
+# flush/commit or a rollback, SQLAlchemy expires the Scan object, and reading
+# its attributes could itself raise and hide the original error.
+
+
+def _mark_scan_failed(db: Session, scan: Scan, scan_id) -> bool:
+    """
+    After a rollback, record the scan as "failed" in a NEW transaction.
+    Returns True if that commit succeeded. Never raises, so the original
+    error is not masked.
+    """
+    try:
+        scan.status = "failed"
+        scan.processed_at = None
+        db.commit()
+        return True
+    except Exception:
+        logger.exception(
+            "[SCAN FAILED] Could not mark scan %s as failed; it stays "
+            "'processing'. All files are kept.",
+            scan_id,
+        )
+        try:
+            db.rollback()
+        except Exception:
+            logger.exception("[SCAN FAILED] Rollback after mark-failed error also failed")
+        return False
+
+
+def _generated_file_in_use(db: Session, path: str, xray_path: str) -> bool:
+    """
+    True if anything still references this generated file, or if that
+    cannot be checked (then the file is kept). The scan's own X-ray path
+    always counts as in use: original X-rays are never deleted.
+    """
+    if path == xray_path:
+        return True
+    try:
+        if db.query(Scan).filter(Scan.image_path == path).first() is not None:
+            return True
+        for column in (
+            ScanComparison.highlighted_image_path,
+            ScanComparison.difference_map_path,
+        ):
+            if db.query(ScanComparison).filter(column == path).first() is not None:
+                return True
+        return False
+    except Exception:
+        logger.exception("[SCAN FAILED] Could not check references to %s; keeping it", path)
+        return True
+
+
+def _handle_failed_scan(db: Session, scan: Scan, scan_id, xray_path: str, generated_paths) -> None:
+    """
+    Called when processing a saved "processing" scan fails before its final
+    commit:
+      1. roll back the incomplete results (detections, risk, SSIM, Model 2);
+      2. mark the scan "failed" in a new transaction;
+      3. only if step 2 worked, delete the generated SSIM images that nothing
+         else references.
+    The original X-ray is always kept (audit, debugging, reprocessing).
+    Never raises.
+    """
+    try:
+        db.rollback()
+    except Exception:
+        logger.exception("[SCAN FAILED] Rollback failed for scan %s", scan_id)
+
+    if not _mark_scan_failed(db, scan, scan_id):
+        return
+
+    logger.warning(
+        "[SCAN FAILED] Scan %s marked failed. Original X-ray kept at %s",
+        scan_id,
+        xray_path,
+    )
+
+    for path in dict.fromkeys(p for p in generated_paths if p):
+        if _generated_file_in_use(db, path, xray_path):
+            logger.info("[SCAN FAILED] Keeping %s (still referenced)", path)
+            continue
+        try:
+            if delete_file(path):
+                logger.info("[SCAN FAILED] Deleted generated file %s", path)
+        except Exception:  # delete_file should not raise; never mask the real error
+            logger.exception("[SCAN FAILED] Could not delete %s", path)
 
 
 @router.post("/upload", response_model=AnalysisResult, status_code=201)
@@ -215,103 +313,125 @@ async def upload_scan(
     )
 
     db.add(scan)
-    db.commit()
+
+    try:
+        db.commit()
+    except Exception:
+        # No scan row exists, so there is nothing to mark as failed. The
+        # uploaded X-ray is kept (audit / reprocessing); log where it is.
+        try:
+            db.rollback()
+        except Exception:
+            logger.exception("[SCAN] Rollback after failed scan insert also failed")
+        logger.exception(
+            "[SCAN] Could not save the new scan. Uploaded X-ray kept at %s",
+            storage_path,
+        )
+        raise HTTPException(status_code=500, detail=SCAN_SAVE_ERROR)
+
     db.refresh(scan)
 
     logger.info("[SCAN] Created scan: %s", scan.id)
 
-    # -------------------------------------------------
-    # SAVE MODEL 1 DETECTIONS
-    # -------------------------------------------------
-
-    detection_rows = []
-
-    for detection in raw_detections:
-        row = Detection(
-            scan_id=scan.id,
-            **detection,
-        )
-
-        db.add(row)
-        detection_rows.append(row)
-
-    # -------------------------------------------------
-    # SAVE MODEL 2 RESULTS
-    # -------------------------------------------------
-
-    cargo_saved = False
-
-    if cargo_run is not None:
-        try:
-            cargo_saved = save_cargo_run(
-                db,
-                scan.id,
-                cargo_run,
-            )
-
-            logger.info(
-                "[MODEL2 SAVE] Scan ID: %s | Status: %s | "
-                "Detection count: %s | Saved: %s",
-                scan.id,
-                cargo_run.get("status"),
-                len(cargo_run.get("detections") or []),
-                cargo_saved,
-            )
-
-        except Exception:
-            logger.exception(
-                "[MODEL2 SAVE] Unexpected database save error for scan %s",
-                scan.id,
-            )
-
-    else:
-        logger.warning(
-            "[MODEL2 SAVE] Skipped because cargo_run is None. Scan: %s",
-            scan.id,
-        )
-
-    # -------------------------------------------------
-    # RISK ASSESSMENT
-    # Model 1 ONLY. Model 2 does not change the verdict.
-    # -------------------------------------------------
-
-    level, score, reasons, inconsistencies = assess_risk(
-        raw_detections,
-        shipment.declared_category,
-        shipment.declared_weight_kg,
-    )
-
-    risk = RiskAssessment(
-        shipment_id=shipment.id,
-        scan_id=scan.id,
-        risk_level=level,
-        risk_score=score,
-        reasons=reasons,
-        inconsistencies=inconsistencies,
-    )
-
-    db.add(risk)
-
-    # -------------------------------------------------
-    # SSIM COMPARISON
-    # -------------------------------------------------
-
-    ssim_comparison = await run_in_threadpool(
-        run_scan_comparison,
-        db,
-        scan,
-        image_bytes,
-        reference_bytes,
-    )
-
-    # -------------------------------------------------
-    # FINAL DATABASE COMMIT
-    # -------------------------------------------------
-
-    scan.status = "completed"
-    scan.processed_at = datetime.utcnow()
+    # Everything until the final commit succeeds is one unit: if any step
+    # fails, the scan is marked "failed" instead of staying "processing".
+    # Plain copies for the failure handler (see _mark_scan_failed).
+    scan_id = scan.id
+    xray_path = storage_path
+    ssim_comparison = None
 
     try:
+        # -------------------------------------------------
+        # SAVE MODEL 1 DETECTIONS
+        # -------------------------------------------------
+
+        detection_rows = []
+
+        for detection in raw_detections:
+            row = Detection(
+                scan_id=scan.id,
+                **detection,
+            )
+
+            db.add(row)
+            detection_rows.append(row)
+
+        # -------------------------------------------------
+        # SAVE MODEL 2 RESULTS
+        # -------------------------------------------------
+
+        cargo_saved = False
+
+        if cargo_run is not None:
+            try:
+                cargo_saved = save_cargo_run(
+                    db,
+                    scan.id,
+                    cargo_run,
+                )
+
+                logger.info(
+                    "[MODEL2 SAVE] Scan ID: %s | Status: %s | "
+                    "Detection count: %s | Saved: %s",
+                    scan.id,
+                    cargo_run.get("status"),
+                    len(cargo_run.get("detections") or []),
+                    cargo_saved,
+                )
+
+            except Exception:
+                logger.exception(
+                    "[MODEL2 SAVE] Unexpected database save error for scan %s",
+                    scan.id,
+                )
+
+        else:
+            logger.warning(
+                "[MODEL2 SAVE] Skipped because cargo_run is None. Scan: %s",
+                scan.id,
+            )
+
+        # -------------------------------------------------
+        # RISK ASSESSMENT
+        # Model 1 ONLY. Model 2 does not change the verdict.
+        # -------------------------------------------------
+
+        level, score, reasons, inconsistencies = assess_risk(
+            raw_detections,
+            shipment.declared_category,
+            shipment.declared_weight_kg,
+        )
+
+        risk = RiskAssessment(
+            shipment_id=shipment.id,
+            scan_id=scan.id,
+            risk_level=level,
+            risk_score=score,
+            reasons=reasons,
+            inconsistencies=inconsistencies,
+        )
+
+        db.add(risk)
+
+        # -------------------------------------------------
+        # SSIM COMPARISON
+        # -------------------------------------------------
+
+        ssim_comparison = await run_in_threadpool(
+            run_scan_comparison,
+            db,
+            scan,
+            image_bytes,
+            reference_bytes,
+        )
+
+        # -------------------------------------------------
+        # FINAL DATABASE COMMIT
+        # -------------------------------------------------
+
+        scan.status = "completed"
+        scan.processed_at = datetime.utcnow()
+
         db.flush()
 
         logger.info(
@@ -330,17 +450,15 @@ async def upload_scan(
         )
 
     except Exception:
-        db.rollback()
-
-        logger.exception(
-            "[DATABASE] Final transaction failed for scan %s",
-            scan.id,
-        )
-
-        raise HTTPException(
-            status_code=500,
-            detail="Could not save the scan results to the database.",
-        )
+        logger.exception("[SCAN FAILED] Processing failed for scan %s", scan_id)
+        generated = []
+        if ssim_comparison is not None:
+            generated = [
+                ssim_comparison.highlighted_image_path,
+                ssim_comparison.difference_map_path,
+            ]
+        _handle_failed_scan(db, scan, scan_id, xray_path, generated)
+        raise HTTPException(status_code=500, detail=SCAN_SAVE_ERROR)
 
     db.refresh(scan)
     db.refresh(risk)

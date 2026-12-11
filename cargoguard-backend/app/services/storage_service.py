@@ -14,12 +14,15 @@ Requires these settings (see app/core/config.py / .env.example):
                            server-side and needs upload permission)
   SUPABASE_STORAGE_BUCKET (defaults to "xray-scans")
 """
+import logging
 import os
 from functools import lru_cache
 
 from supabase import create_client, Client
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 def _supabase_configured() -> bool:
@@ -86,3 +89,49 @@ def download_file(storage_path: str) -> bytes:
 
     with open(storage_path, "rb") as f:
         return f.read()
+
+
+def delete_file(storage_path: str) -> bool:
+    """
+    Best-effort delete of a file saved by upload_file(). Returns True if the
+    file was deleted. Never raises: a cleanup problem must never hide the
+    error that caused the cleanup.
+
+    Used only for GENERATED files (SSIM highlighted image / difference map)
+    of a scan that failed. Original X-ray images are never deleted; callers
+    must check that nothing else references the path first.
+
+    Safety limits:
+      - local disk: only files inside UPLOAD_DIR are deleted;
+      - Supabase: only "<SUPABASE_STORAGE_BUCKET>/<filename>" paths.
+    """
+    if not storage_path:
+        return False
+    try:
+        # Same rule as download_file(): an existing local file, or no
+        # Supabase configured, means the local-disk form.
+        if os.path.isfile(storage_path) or not _supabase_configured():
+            upload_root = os.path.realpath(settings.upload_dir)
+            target = os.path.realpath(storage_path)
+            try:
+                inside = os.path.commonpath([upload_root, target]) == upload_root
+            except ValueError:  # e.g. different drives on Windows
+                inside = False
+            if not inside or target == upload_root:
+                logger.warning("Not deleting %s: it is outside UPLOAD_DIR", storage_path)
+                return False
+            if not os.path.isfile(target):
+                return False
+            os.remove(target)
+            return True
+
+        bucket, _, filename = storage_path.partition("/")
+        if bucket != settings.supabase_storage_bucket or not filename:
+            logger.warning("Not deleting %s: it is not in bucket %s",
+                           storage_path, settings.supabase_storage_bucket)
+            return False
+        get_client().storage.from_(bucket).remove([filename])
+        return True
+    except Exception:  # noqa: BLE001 - cleanup must never raise
+        logger.exception("Could not delete %s", storage_path)
+        return False
