@@ -1,9 +1,10 @@
 
+import math
 import uuid
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.schemas.explanation import RiskExplanation
 from app.schemas.invoice import InvoiceComparisonOut
@@ -356,6 +357,15 @@ class SensorReadingOut(BaseModel):
     vibration_level: Optional[float] = None
     tilt: Optional[float] = None
 
+    # Raw MPU6050 values (m/s^2, deg/s) and GPS fix flag; empty for older readings
+    accel_x: Optional[float] = None
+    accel_y: Optional[float] = None
+    accel_z: Optional[float] = None
+    gyro_x: Optional[float] = None
+    gyro_y: Optional[float] = None
+    gyro_z: Optional[float] = None
+    gps_valid: Optional[bool] = None
+
     data_source: str = "legacy"
     data_quality: str = "unverified"
 
@@ -374,19 +384,59 @@ class DeviceReadingCreate(BaseModel):
     """
     JSON sent by the ESP32, using its own field names. Every sensor value
     is optional, so a reading with a broken sensor is still accepted.
+
+    Accepts the Arduino payload as it is:
+      {"temperature": 28.3, "humidity": 63.2,
+       "ax": 0.12, "ay": -0.05, "az": 9.79,      (m/s^2)
+       "gx": -1.96, "gy": 0.4, "gz": 0.1,        (deg/s)
+       "door_status": "CLOSED", "gps_valid": false,
+       "latitude": null, "longitude": null}
+    plus device_id (and/or container_id). Older payloads with ready-made
+    "vibration" and "tilt" still work.
     """
-    container_id: str = Field(..., min_length=1, description='Container number, e.g. "CONT-001" (or the container UUID)')
+    # Container number or UUID. Optional when device_id is a registered device
+    # that is linked to a container: the container is then taken from the device.
+    container_id: Optional[str] = Field(None, description='Container number, e.g. "CONT-001" (or the container UUID)')
     device_id: Optional[str] = Field(None, description="Registered IoT device id, e.g. ESP32-01")
 
-    temperature: Optional[float] = Field(None, ge=-60, le=100)
-    humidity: Optional[float] = Field(None, ge=0, le=100)
-    latitude: Optional[float] = Field(None, ge=-90, le=90)
-    longitude: Optional[float] = Field(None, ge=-180, le=180)
-    door_status: Optional[str] = Field(None, description='"OPEN" or "CLOSED"')
-    vibration: Optional[float] = Field(None, ge=0)
-    tilt: Optional[float] = Field(None, description="Degrees, or true/false from a tilt switch")
+    temperature: Optional[float] = Field(None, ge=-60, le=100, allow_inf_nan=False)
+    humidity: Optional[float] = Field(None, ge=0, le=100, allow_inf_nan=False)
+    latitude: Optional[float] = Field(None, ge=-90, le=90, allow_inf_nan=False)
+    longitude: Optional[float] = Field(None, ge=-180, le=180, allow_inf_nan=False)
+    gps_valid: Optional[bool] = Field(None, description="false = no GPS fix (position ignored)")
+    door_status: Optional[str] = Field(None, description='"OPEN", "CLOSED" or "UNKNOWN"')
+
+    # Raw MPU6050 (Arduino field names). Limits are the sensor's widest ranges
+    # (+-16 g, +-2000 deg/s); anything outside is a corrupted value.
+    ax: Optional[float] = Field(None, ge=-160, le=160, allow_inf_nan=False, description="m/s^2")
+    ay: Optional[float] = Field(None, ge=-160, le=160, allow_inf_nan=False, description="m/s^2")
+    az: Optional[float] = Field(None, ge=-160, le=160, allow_inf_nan=False, description="m/s^2")
+    gx: Optional[float] = Field(None, ge=-2000, le=2000, allow_inf_nan=False, description="deg/s")
+    gy: Optional[float] = Field(None, ge=-2000, le=2000, allow_inf_nan=False, description="deg/s")
+    gz: Optional[float] = Field(None, ge=-2000, le=2000, allow_inf_nan=False, description="deg/s")
+
+    # Ready-made values from older devices (used as sent if present)
+    vibration: Optional[float] = Field(None, ge=0, allow_inf_nan=False)
+    tilt: Optional[float] = Field(None, allow_inf_nan=False, description="Degrees, or true/false from a tilt switch")
 
     recorded_at: Optional[datetime] = None
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _non_finite_as_text(cls, v):
+        # NaN / Infinity (accepted by the JSON parser) are rejected by
+        # allow_inf_nan=False. Passing them on as text keeps the 422 error
+        # body valid JSON (a raw NaN in it would turn the 422 into a 500).
+        if isinstance(v, float) and not math.isfinite(v):
+            return str(v)
+        return v
+
+    @field_validator("container_id", "device_id")
+    @classmethod
+    def _blank_to_none(cls, v: Optional[str]) -> Optional[str]:
+        if v is None or not v.strip():
+            return None
+        return v.strip()
 
     @field_validator("door_status")
     @classmethod
@@ -394,8 +444,8 @@ class DeviceReadingCreate(BaseModel):
         if v is None or not v.strip():
             return None
         v = v.strip().upper()
-        if v not in ("OPEN", "CLOSED"):
-            raise ValueError('door_status must be "OPEN" or "CLOSED"')
+        if v not in ("OPEN", "CLOSED", "UNKNOWN"):
+            raise ValueError('door_status must be "OPEN", "CLOSED" or "UNKNOWN"')
         return v
 
     @field_validator("tilt", mode="before")
@@ -405,17 +455,32 @@ class DeviceReadingCreate(BaseModel):
             return 1.0 if v else 0.0
         return v
 
+    @model_validator(mode="after")
+    def _container_or_device(self):
+        if not self.container_id and not self.device_id:
+            raise ValueError("Send container_id, or the device_id of a registered device linked to a container")
+        return self
+
     def sensor_values(self) -> dict:
         """Sensor values mapped to the sensor_readings column names."""
-        door_open = None if self.door_status is None else self.door_status == "OPEN"
+        door_open = None
+        if self.door_status in ("OPEN", "CLOSED"):
+            door_open = self.door_status == "OPEN"  # UNKNOWN -> not known
         return {
             "temperature_c": self.temperature,
             "humidity_percent": self.humidity,
             "latitude": self.latitude,
             "longitude": self.longitude,
+            "gps_valid": self.gps_valid,
             "door_open": door_open,
             "vibration_level": self.vibration,
             "tilt": self.tilt,
+            "accel_x": self.ax,
+            "accel_y": self.ay,
+            "accel_z": self.az,
+            "gyro_x": self.gx,
+            "gyro_y": self.gy,
+            "gyro_z": self.gz,
         }
 
 
@@ -423,3 +488,6 @@ class DeviceReadingOut(BaseModel):
     reading: SensorReadingOut
     container_number: str
     missing_fields: List[str] = []
+    # Why a value was ignored or not calculated (GPS without fix, sensor
+    # accelerating so no tilt, ...). Empty when everything was used.
+    notes: List[str] = []

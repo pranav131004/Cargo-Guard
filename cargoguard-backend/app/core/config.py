@@ -66,7 +66,9 @@ class Settings(BaseSettings):
     sensor_humidity_max_percent: float = 85.0
     # Tilt in degrees from the MPU6050 (a 1/0 tilt switch never passes 15)
     sensor_tilt_max: float = 15.0
-    # Vibration in the unit the ESP32 sends (check your firmware)
+    # Vibration: when calculated by the backend from raw MPU6050 values it is
+    # | |a| - 1 g | in m/s^2 (see sensor_imu.py). Older devices that send a
+    # ready-made "vibration" value use their own unit (check that firmware).
     sensor_vibration_max: float = 2.0
     # No reading for longer than this -> DATA_GAP event
     sensor_data_gap_minutes: float = 30.0
@@ -76,6 +78,32 @@ class Settings(BaseSettings):
     # Detect and store sensor events after every new reading
     # (POST /shipments/{id}/sensor-events/process does the same on demand).
     sensor_events_auto_process: bool = True
+
+    # Raw MPU6050 processing (app/services/sensor_imu.py). Accelerometer in
+    # m/s^2. These are STARTING POINTS: calibrate them with your own
+    # stationary readings (see README "MPU6050 calibration").
+    # Direction of gravity, in sensor axes, when the container stands
+    # normally ("x,y,z"; only the direction matters). Default: z axis up.
+    sensor_imu_rest_vector: str = "0,0,1"
+    # Tilt is only calculated when |a| is within this many m/s^2 of 1 g;
+    # otherwise the sensor is accelerating and the gravity direction (and so
+    # the tilt) cannot be read from one sample.
+    sensor_imu_static_tolerance_ms2: float = 1.5
+    # |a| below this (m/s^2) is not plausible for a container on the ground
+    # (sensor fault / free fall): vibration and tilt are not calculated.
+    sensor_imu_min_magnitude_ms2: float = 2.0
+    # HIGH_VIBRATION / HIGH_TILT from backend-calculated values need this many
+    # back-to-back readings over the limit, so one bump is not an event.
+    # (Values sent ready-made by older devices keep the old rule: 1 reading.)
+    sensor_imu_min_consecutive: int = 3
+
+    # Device status in the Digital Twin, from the time since the device was
+    # last seen: ONLINE up to device_online_seconds, STALE up to
+    # device_offline_seconds, OFFLINE after that (or never seen).
+    device_online_seconds: int = 60
+    device_offline_seconds: int = 300
+    # Sensor events shown in GET /containers/{id}/digital-twin
+    digital_twin_recent_events: int = 10
 
     # Combined lifecycle assessment (GET /shipments/{id}/inspection-report):
     # baseline vs destination SSIM similarity (%) below this is an X-ray change.

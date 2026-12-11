@@ -7,6 +7,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_officer
+from app.services.digital_twin import build_live_view
 from app.database import get_db
 
 from app.models.models import (
@@ -401,6 +402,8 @@ def get_digital_twin(
         ),
         "risk_level": twin.risk_level,
         "last_updated_at": twin.last_updated_at,
+        # Live sensor view (added; the fields above are unchanged)
+        **build_live_view(db, container),
     }
 
 

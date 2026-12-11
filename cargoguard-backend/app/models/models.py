@@ -396,6 +396,18 @@ class SensorReading(Base):
     # Needs migration_sensor_tilt.sql on an existing database.
     tilt = Column(Numeric)
 
+    # Raw MPU6050 values sent by the device (accelerometer m/s^2, gyroscope
+    # degrees/second) and whether the GPS had a fix. vibration_level and tilt
+    # are calculated from accel_* by the backend (app/services/sensor_imu.py).
+    # Needs migration_sensor_imu.sql on an existing database.
+    accel_x = Column(Numeric)
+    accel_y = Column(Numeric)
+    accel_z = Column(Numeric)
+    gyro_x = Column(Numeric)
+    gyro_y = Column(Numeric)
+    gyro_z = Column(Numeric)
+    gps_valid = Column(Boolean)
+
     data_source = Column(
         Text,
         nullable=False,

@@ -17,9 +17,13 @@ from app.models.models import (
     ContainerShipment,
     IoTDevice,
     SensorReading,
-    DigitalTwinState,
 )
 from app.services.sensor_event_store import process_after_reading
+from app.services.sensor_ingestion import (
+    SENSOR_COLUMNS,
+    prepare_values,
+    save_reading,
+)
 from app.schemas.schemas import (
     DeviceReadingCreate,
     DeviceReadingOut,
@@ -124,7 +128,7 @@ def create_sensor_reading(
                 detail="IoT device does not belong to this container"
             )
 
-    # 4. Prepare sensor reading
+    # 4. Prepare sensor reading (shared rules: GPS cleaning, IMU values)
     reading_data = payload.model_dump(
         exclude={"shipment_id"},
         exclude_none=True
@@ -133,67 +137,23 @@ def create_sensor_reading(
     if device:
         reading_data["device_id"] = device.device_id
 
-    reading = SensorReading(
-        shipment_id=shipment.id,
-        **reading_data
+    sensor_values, _notes = prepare_values(
+        {column: reading_data.pop(column, None) for column in SENSOR_COLUMNS}
+    )
+    reading_data.update(
+        {k: v for k, v in sensor_values.items() if v is not None}
     )
 
-    db.add(reading)
-
-    # 5. Update container and Digital Twin
-    if container:
-        if payload.latitude is not None:
-            container.current_latitude = payload.latitude
-
-        if payload.longitude is not None:
-            container.current_longitude = payload.longitude
-
-        container.updated_at = now
-
-        twin = (
-            db.query(DigitalTwinState)
-            .filter(
-                DigitalTwinState.container_id == container.id
-            )
-            .first()
-        )
-
-        if not twin:
-            twin = DigitalTwinState(
-                container_id=container.id,
-                shipment_id=shipment.id,
-                physical_status="unknown",
-                cargo_layout={},
-                inspection_status="pending",
-                risk_level="unknown",
-                last_updated_at=now,
-            )
-            db.add(twin)
-
-        else:
-            twin.shipment_id = shipment.id
-            twin.last_updated_at = now
-
-        # Update physical status using door sensor
-        if payload.door_open is True:
-            twin.physical_status = "door_open"
-
-        elif payload.door_open is False:
-            twin.physical_status = "door_closed"
-
-    # 6. Update IoT device connectivity
-    if device:
-        device.connection_status = "online"
-        device.last_seen_at = now
-
-    # 7. Save all database changes together
-    try:
-        db.commit()
-        db.refresh(reading)
-
-    except Exception:
-        db.rollback()
-        raise
+    # 5-7. Save the reading and update container, Digital Twin and device
+    #      in one commit (shared with POST /sensors/device-readings)
+    reading = save_reading(
+        db,
+        shipment_id=shipment.id,
+        container=container,
+        device=device,
+        reading_fields=reading_data,
+        now=now,
+    )
 
     # 8. Store any new sensor events (best effort, never fails the request)
     if settings.sensor_events_auto_process:
@@ -315,43 +275,51 @@ def create_device_reading(
     _: None = Depends(require_device_key),
 ):
     """
-    For the ESP32. Send the X-Device-Key header and JSON like:
-    {"container_id": "CONT-001", "device_id": "ESP32-01", "temperature": 24.5,
-     "humidity": 60, "latitude": 19.07, "longitude": 72.87,
-     "door_status": "CLOSED", "vibration": 0.2, "tilt": 3.5}
-    Missing sensor values are stored as empty; at least one is needed.
+    For the ESP32. Send the X-Device-Key header and the Arduino JSON plus the
+    device id, e.g.
+    {"device_id": "ESP32-01", "temperature": 28.3, "humidity": 63.2,
+     "ax": 0.12, "ay": -0.05, "az": 9.79, "gx": -1.96, "gy": 0.4, "gz": 0.1,
+     "door_status": "CLOSED", "gps_valid": false,
+     "latitude": null, "longitude": null}
+
+    The container comes from container_id, or from the registered device's
+    container when container_id is left out. The reading is linked to that
+    container's active shipment. vibration and tilt are calculated from
+    ax/ay/az (older payloads may send them ready-made). Missing sensor values
+    are stored as empty; at least one is needed.
     """
     now = datetime.now(timezone.utc)
 
-    values = payload.sensor_values()
-    missing = [
-        name
-        for name, column in (
-            ("temperature", "temperature_c"),
-            ("humidity", "humidity_percent"),
-            ("latitude", "latitude"),
-            ("longitude", "longitude"),
-            ("door_status", "door_open"),
-            ("vibration", "vibration_level"),
-            ("tilt", "tilt"),
-        )
-        if values[column] is None
-    ]
-    if len(missing) == len(values):
+    raw_values = payload.sensor_values()
+    if all(v is None for k, v in raw_values.items() if k != "gps_valid"):
         raise HTTPException(status_code=422, detail="Reading has no sensor values")
 
-    container = _find_container(db, payload.container_id)
-    if not container:
-        raise HTTPException(status_code=404, detail=f"Container '{payload.container_id}' not found")
-
+    # Device (must be registered when given)
     device = None
     if payload.device_id:
         device = db.query(IoTDevice).filter(IoTDevice.device_id == payload.device_id).first()
         if not device:
             raise HTTPException(status_code=404, detail=f"IoT device '{payload.device_id}' is not registered")
-        if device.container_id is not None and device.container_id != container.id:
-            raise HTTPException(status_code=400, detail="IoT device does not belong to this container")
 
+    # Container: from container_id, else from the device's registration
+    if payload.container_id:
+        container = _find_container(db, payload.container_id)
+        if not container:
+            raise HTTPException(status_code=404, detail=f"Container '{payload.container_id}' not found")
+        if device is not None and device.container_id is not None and device.container_id != container.id:
+            raise HTTPException(status_code=400, detail="IoT device does not belong to this container")
+    else:
+        if device.container_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"IoT device '{device.device_id}' is not linked to a container; "
+                       "link it or send container_id",
+            )
+        container = db.query(Container).filter(Container.id == device.container_id).first()
+        if not container:
+            raise HTTPException(status_code=404, detail="The device's container was not found")
+
+    # Active shipment of that container
     assignment = (
         db.query(ContainerShipment)
         .filter(
@@ -368,65 +336,43 @@ def create_device_reading(
             detail="Container has no active shipment, so the reading cannot be linked",
         )
 
-    reading = SensorReading(
-        shipment_id=assignment.shipment_id,
-        container_id=container.id,
-        iot_device_id=device.id if device else None,
-        device_id=payload.device_id,
-        data_source="real",
-        data_quality="partial" if missing else "complete",
-        recorded_at=payload.recorded_at or now,
-        **values,
-    )
-    db.add(reading)
-
-    # Update container position and Digital Twin (only with values we got)
-    if values["latitude"] is not None:
-        container.current_latitude = values["latitude"]
-    if values["longitude"] is not None:
-        container.current_longitude = values["longitude"]
-    container.updated_at = now
-
-    twin = (
-        db.query(DigitalTwinState)
-        .filter(DigitalTwinState.container_id == container.id)
-        .first()
-    )
-    if not twin:
-        twin = DigitalTwinState(
-            container_id=container.id,
-            shipment_id=assignment.shipment_id,
-            physical_status="unknown",
-            cargo_layout={},
-            inspection_status="pending",
-            risk_level="unknown",
-            last_updated_at=now,
+    values, notes = prepare_values(raw_values)
+    missing = [
+        name
+        for name, column in (
+            ("temperature", "temperature_c"),
+            ("humidity", "humidity_percent"),
+            ("latitude", "latitude"),
+            ("longitude", "longitude"),
+            ("door_status", "door_open"),
+            ("vibration", "vibration_level"),
+            ("tilt", "tilt"),
         )
-        db.add(twin)
-    else:
-        twin.shipment_id = assignment.shipment_id
-        twin.last_updated_at = now
+        if values[column] is None
+    ]
 
-    if values["door_open"] is True:
-        twin.physical_status = "door_open"
-    elif values["door_open"] is False:
-        twin.physical_status = "door_closed"
-
-    if device:
-        device.connection_status = "online"
-        device.last_seen_at = now
-
-    try:
-        db.commit()
-        db.refresh(reading)
-    except Exception:
-        db.rollback()
-        raise
+    reading = save_reading(
+        db,
+        shipment_id=assignment.shipment_id,
+        container=container,
+        device=device,
+        reading_fields=dict(
+            container_id=container.id,
+            iot_device_id=device.id if device else None,
+            device_id=payload.device_id,
+            data_source="real",
+            data_quality="partial" if missing else "complete",
+            recorded_at=payload.recorded_at or now,
+            **values,
+        ),
+        now=now,
+    )
 
     out = DeviceReadingOut(
         reading=reading,
         container_number=container.container_number,
         missing_fields=missing,
+        notes=notes,
     )
 
     # Store any new sensor events (best effort, never fails the request)

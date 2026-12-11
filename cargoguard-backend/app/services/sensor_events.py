@@ -68,6 +68,10 @@ class SensorLimits:
     data_gap_minutes: float
     stop_minutes: float
     stop_radius_m: float
+    # HIGH_VIBRATION / HIGH_TILT from backend-calculated MPU6050 values need
+    # this many back-to-back readings over the limit (one bump is not an
+    # event). Ready-made values from older devices still need only 1.
+    imu_min_consecutive: int = 1
 
     @classmethod
     def from_settings(cls) -> "SensorLimits":
@@ -80,6 +84,7 @@ class SensorLimits:
             data_gap_minutes=settings.sensor_data_gap_minutes,
             stop_minutes=settings.sensor_stop_minutes,
             stop_radius_m=settings.sensor_stop_radius_m,
+            imu_min_consecutive=max(1, int(settings.sensor_imu_min_consecutive)),
         )
 
     def as_dict(self) -> Dict[str, float]:
@@ -120,6 +125,14 @@ def reading_snapshot(reading: Any) -> Dict[str, Any]:
         "vibration_level": _num(reading.vibration_level),
         "latitude": _num(reading.latitude),
         "longitude": _num(reading.longitude),
+        # raw MPU6050 / GPS flag (empty for readings from older devices)
+        "accel_x": _num(getattr(reading, "accel_x", None)),
+        "accel_y": _num(getattr(reading, "accel_y", None)),
+        "accel_z": _num(getattr(reading, "accel_z", None)),
+        "gyro_x": _num(getattr(reading, "gyro_x", None)),
+        "gyro_y": _num(getattr(reading, "gyro_y", None)),
+        "gyro_z": _num(getattr(reading, "gyro_z", None)),
+        "gps_valid": getattr(reading, "gps_valid", None),
     }
 
 
@@ -152,8 +165,14 @@ def _threshold_events(
     limit: float,
     direction: str,
     peak_fn,
+    min_run_from_raw: int = 1,
 ) -> List[Dict[str, Any]]:
-    """Merge back-to-back readings that break one limit into single events."""
+    """
+    Merge back-to-back readings that break one limit into single events.
+    min_run_from_raw: a run that contains readings whose value was
+    calculated from raw MPU6050 samples (accel_x present) needs at least
+    this many readings to become an event.
+    """
     events: List[Dict[str, Any]] = []
     run: List[Any] = []
     last_pos = None
@@ -162,6 +181,9 @@ def _threshold_events(
     def close_run():
         if not run:
             return
+        from_raw = any(getattr(r, "accel_x", None) is not None for r in run)
+        if from_raw and len(run) < min_run_from_raw:
+            return  # too short: one bump / noise, not an event
         values = [_num(getattr(r, attr)) for r in run]
         peak = peak_fn(values)
         events.append(_event(
@@ -310,10 +332,12 @@ def detect_events(
         "Humidity reached", "%", limits.humidity_max_percent, "high", max)
     events += _threshold_events(
         ordered, "tilt", lambda v: v > limits.tilt_max, HIGH_TILT,
-        "Tilt reached", "", limits.tilt_max, "high", max)
+        "Tilt reached", "", limits.tilt_max, "high", max,
+        min_run_from_raw=limits.imu_min_consecutive)
     events += _threshold_events(
         ordered, "vibration_level", lambda v: v > limits.vibration_max, HIGH_VIBRATION,
-        "Vibration reached", "", limits.vibration_max, "high", max)
+        "Vibration reached", "", limits.vibration_max, "high", max,
+        min_run_from_raw=limits.imu_min_consecutive)
     events += _gap_events(ordered, limits)
     events += _stop_events(ordered, limits)
     events.sort(key=lambda e: (e["started_at"], e["event_type"]))

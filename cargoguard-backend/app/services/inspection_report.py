@@ -18,6 +18,7 @@ from app.models.models import (
     Container,
     Detection,
     InspectionHistory,
+    IoTDevice,
     RiskAssessment,
     Scan,
     SensorEvent,
@@ -220,6 +221,10 @@ def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
         sensor_reading_count=len(window_readings),
         sensor_sources=sources,
         sensor_events=transit_events,
+        has_registered_device=(
+            container is not None
+            and db.query(IoTDevice).filter(IoTDevice.container_id == container.id).first() is not None
+        ),
         suspicious_confidence=settings.verdict_suspicious_confidence,
         ssim_review_below=settings.lifecycle_ssim_review_below,
     )

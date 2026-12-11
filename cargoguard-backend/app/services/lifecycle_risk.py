@@ -27,9 +27,17 @@ Factor levels
   LOW     X-ray changed (SSIM), environment / handling / tracking events,
           invoice discrepancies
   INFO    shown for context, never changes the verdict (authorised door
-          openings, items the model cannot verify, no sensor data)
+          openings, items the model cannot verify, no sensor data when the
+          container has no registered sensor device)
   INCOMPLETE  required evidence missing (no invoice, baseline, destination
-              scan or SSIM result)
+              scan or SSIM result, or no sensor readings in the transit
+              window although the container has a registered sensor device:
+              "SENSOR DATA UNAVAILABLE - MANUAL REVIEW REQUIRED")
+
+Missing sensor data is missing EVIDENCE, not a detected anomaly: it can lead
+to MANUAL_INSPECTION (rule 3) but never to SUSPICIOUS on its own, and it is
+never shown as normal sensor conditions. Short gaps while readings still
+arrive (e.g. Wi-Fi dropouts) are DATA_GAP events, which stay LOW.
 
 Verdict rules (first match wins)
 --------------------------------
@@ -71,6 +79,7 @@ DOOR_OPEN = "DOOR_OPEN"
 ENVIRONMENT_EVENTS = ("TEMPERATURE_ALERT", "HUMIDITY_ALERT")
 HANDLING_EVENTS = ("HIGH_TILT", "HIGH_VIBRATION")
 TRACKING_EVENTS = ("DATA_GAP", "LONG_STOP")
+SENSOR_DATA_UNAVAILABLE = "SENSOR DATA UNAVAILABLE - MANUAL REVIEW REQUIRED"
 
 LIMITATIONS = [
     "YOLO (OPIXray) only recognises 5 knife/scissor classes. It cannot confirm the "
@@ -96,6 +105,9 @@ class LifecycleEvidence:
     sensor_reading_count: int = 0
     sensor_sources: Dict[str, int] = field(default_factory=dict)   # data_source -> count
     sensor_events: List[Dict[str, Any]] = field(default_factory=list)  # in transit window
+    # True if the shipment's container has a registered IoT sensor device, so
+    # sensor readings were expected during transit.
+    has_registered_device: bool = False
     suspicious_confidence: float = 0.5
     ssim_review_below: float = 90.0
 
@@ -413,7 +425,16 @@ def assess_lifecycle(ev: LifecycleEvidence) -> Dict[str, Any]:
                 [_event_fact(e) for e in group], ["sensors"],
                 event_ids=[str(e["id"]) for e in group if e.get("id")]))
 
-    if no_sensor:
+    if no_sensor and ev.has_registered_device:
+        factors.append(_factor(
+            "sensor_data_unavailable", "MISSING_EVIDENCE", INCOMPLETE,
+            SENSOR_DATA_UNAVAILABLE,
+            ["The container has a registered sensor device, but no sensor readings "
+             "were stored for the transit period.",
+             "This is missing evidence, not a detected anomaly: it does not make the "
+             "shipment suspicious, and it must not be read as normal sensor conditions."],
+            ["sensors"]))
+    elif no_sensor:
         factors.append(_factor(
             "no_sensor_data", "NO_SENSOR_DATA", INFO,
             "No sensor readings for the transit period",

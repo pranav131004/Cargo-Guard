@@ -158,3 +158,69 @@ Content-Type: application/json
 - `door_status` is `"OPEN"` or `"CLOSED"`. `tilt` can be degrees or `true`/`false`.
 - Errors: 401 wrong key, 503 key not set on server, 404 unknown container/device,
   409 container has no active shipment, 422 bad or empty values.
+
+### Actual hardware payload (Arduino Uno -> ESP32 -> backend)
+
+Run `migration_sensor_imu.sql` once in the Supabase SQL editor **before**
+starting this backend (it adds `accel_x/y/z`, `gyro_x/y/z`, `gps_valid` to
+`sensor_readings`; rollback: `migration_sensor_imu_rollback.sql`).
+
+The ESP32 forwards the Arduino JSON and adds its `device_id`:
+
+```
+POST /sensors/device-readings
+X-Device-Key: <DEVICE_API_KEY>
+
+{"device_id": "ESP32-01", "temperature": 28.3, "humidity": 63.2,
+ "ax": 0.12, "ay": -0.05, "az": 9.79, "gx": -1.96, "gy": 0.40, "gz": 0.10,
+ "door_status": "CLOSED", "gps_valid": false, "latitude": null, "longitude": null}
+```
+
+- `container_id` may be left out when the device is registered and linked to
+  a container (`POST /containers/devices`); the reading goes to that
+  container's active shipment. Unregistered device -> 404, device not linked
+  and no `container_id` -> 409.
+- Units: `ax/ay/az` m/s^2, `gx/gy/gz` deg/s, `door_status` OPEN/CLOSED/UNKNOWN.
+- GPS: a position is used only with a fix (`gps_valid` not false), both
+  coordinates, in range and not 0,0. Otherwise lat/lon are stored empty with
+  `gps_valid=false` and the container keeps its last valid position.
+- The response lists `missing_fields` and `notes` (why something was ignored).
+- Older payloads (`vibration`, `tilt`, `container_id`) still work.
+
+Vibration and tilt are calculated by the backend (`app/services/sensor_imu.py`):
+
+```
+|a|        = sqrt(ax^2 + ay^2 + az^2)                 (m/s^2)
+vibration  = | |a| - 9.80665 |                        (m/s^2; 0 at rest)
+tilt       = acos(a . r / (|a| |r|))                  (degrees; r = SENSOR_IMU_REST_VECTOR)
+```
+
+Tilt is not calculated while the sensor accelerates (vibration above
+`SENSOR_IMU_STATIC_TOLERANCE_MS2`), and neither value when |a| is implausible
+(< `SENSOR_IMU_MIN_MAGNITUDE_MS2`). HIGH_VIBRATION / HIGH_TILT from these
+values need `SENSOR_IMU_MIN_CONSECUTIVE` readings in a row over the limit.
+
+#### MPU6050 calibration (do this before trusting the limits)
+
+1. Mount the sensor in the container, leave it completely still for 2 minutes
+   with the ESP32 sending readings.
+2. Average the stored values (Supabase SQL editor, read-only):
+   ```sql
+   SELECT avg(accel_x) ax, avg(accel_y) ay, avg(accel_z) az,
+          avg(sqrt(accel_x^2 + accel_y^2 + accel_z^2)) magnitude,
+          avg(vibration_level) vibration, count(*) n
+   FROM sensor_readings
+   WHERE device_id = 'ESP32-01' AND accel_x IS NOT NULL
+     AND recorded_at > now() - interval '2 minutes';
+   ```
+3. `magnitude` should be close to 9.81. Put the averaged direction in `.env`,
+   e.g. `SENSOR_IMU_REST_VECTOR=0.12,-0.05,9.79`, so tilt reads ~0 when upright.
+4. The resting `vibration` is your noise floor: keep `SENSOR_VIBRATION_MAX`
+   well above it.
+
+`GET /containers/{id}/digital-twin` returns the stored twin fields unchanged
+plus the live view: active shipment, latest reading (all sensors, raw
+accelerometer/gyroscope, vibration, tilt, GPS validity), last known valid
+location, device status ONLINE/STALE/OFFLINE (`DEVICE_ONLINE_SECONDS`,
+`DEVICE_OFFLINE_SECONDS`), sensor data status and recent sensor events.
+
