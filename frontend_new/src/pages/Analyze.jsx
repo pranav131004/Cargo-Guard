@@ -14,6 +14,8 @@ import {
   Ship,
   X,
   CheckCircle2,
+  ShieldAlert,
+  Boxes,
 } from "lucide-react";
 
 import {
@@ -41,6 +43,14 @@ import ShipmentForm from "../components/ShipmentForm";
 import XrayUploader from "../components/XrayUploader";
 import XrayPreview from "../components/XrayPreview";
 import DetectionResults from "../components/DetectionResults";
+import CargoDetectionResults from "../components/CargoDetectionResults";
+import {
+  MODEL_LABEL,
+  MODEL1,
+  MODEL2,
+  model1Detections,
+  model2Detections,
+} from "../utils/detections";
 import RiskScore from "../components/RiskScore";
 import AnalysisMetrics from "../components/AnalysisMetrics";
 import InvoiceComparison from "../components/InvoiceComparison";
@@ -59,7 +69,7 @@ const TABS = [
 // What the page shows while each backend step runs.
 const STAGE_TEXT = {
   invoice: "Step 1 of 2: reading the invoice with OCR and Gemini. This usually takes 30 to 45 seconds...",
-  scan: "Step 2 of 2: running YOLO detection, the risk engine and the SSIM comparison...",
+  scan: "Step 2 of 2: running both YOLO models (prohibited objects and general cargo), the risk engine and the SSIM comparison...",
 };
 
 function FileUpload({
@@ -177,6 +187,10 @@ function Analyze() {
 
   const [tab, setTab] = useState("detections");
   const [selectedDetection, setSelectedDetection] = useState(null);
+
+  // Which model's boxes are drawn on the image.
+  const [showModel1, setShowModel1] = useState(true);
+  const [showModel2, setShowModel2] = useState(true);
 
   // Fetch shipments
   useEffect(() => {
@@ -324,6 +338,14 @@ function Analyze() {
   };
 
   const risk = analysis?.risk_assessment;
+
+  // Both models' results, tagged with the model that produced them.
+  const model1 = useMemo(() => model1Detections(analysis), [analysis]);
+  const model2 = useMemo(() => model2Detections(analysis), [analysis]);
+  const visibleBoxes = [
+    ...(showModel1 ? model1 : []),
+    ...(showModel2 ? model2 : []),
+  ];
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -558,7 +580,7 @@ function Analyze() {
 
               <p className="mt-3 text-xs text-slate-400">
                 The invoice is read with OCR and Gemini and compared with the
-                YOLO detections. The reference X-ray is used for the SSIM
+                detections from both YOLO models. The reference X-ray is used for the SSIM
                 comparison. Without one, the shipment's earlier scan is used
                 if it has one.
               </p>
@@ -587,25 +609,54 @@ function Analyze() {
 
               {/* X-RAY PREVIEW */}
               <Card className="xl:col-span-3" padded={false}>
-                <div className="border-b border-slate-700 px-5 py-4">
-                  <h2 className="text-lg font-bold text-slate-100">
-                    Inspection image
-                  </h2>
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700 px-5 py-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-100">
+                      Inspection image
+                    </h2>
 
-                  <p className="text-sm text-slate-400">
-                    Shipment{" "}
-                    <strong>
-                      {analysis.shipment.shipment_ref}
-                    </strong>{" "}
-                    · Select a detection to inspect it.
-                  </p>
+                    <p className="text-sm text-slate-400">
+                      Shipment{" "}
+                      <strong>
+                        {analysis.shipment.shipment_ref}
+                      </strong>{" "}
+                      · Select a detection to inspect it.
+                    </p>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Show boxes from"
+                  >
+                    {[
+                      [MODEL1, showModel1, setShowModel1, model1.length, "cyan"],
+                      [MODEL2, showModel2, setShowModel2, model2.length, "amber"],
+                    ].map(([id, on, set, count, color]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => set(!on)}
+                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
+                          on
+                            ? color === "cyan"
+                              ? "border-cyan-400/50 bg-cyan-400/10 text-cyan-300"
+                              : "border-amber-400/50 bg-amber-400/10 text-amber-300"
+                            : "border-slate-600 text-slate-500 hover:text-slate-300"
+                        }`}
+                      >
+                        {id === MODEL1 ? "Model 1" : "Model 2"} ({count})
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="p-4">
                   {analysisPreview || storageUrl(analysis.scan?.image_path) ? (
                     <XrayPreview
                       src={analysisPreview || storageUrl(analysis.scan?.image_path)}
-                      detections={analysis.detections}
+                      detections={visibleBoxes}
                       selectedId={selectedDetection}
                       onSelect={setSelectedDetection}
                     />
@@ -616,7 +667,9 @@ function Analyze() {
                   )}
 
                   <p className="mt-3 text-xs text-slate-500">
-                    Boxes show the real YOLO detections returned by the backend.
+                    Boxes are the real detections returned by the backend:
+                    solid cyan/red for Model 1 (prohibited objects), dashed
+                    amber for Model 2 (general cargo).
                   </p>
                 </div>
               </Card>
@@ -655,11 +708,47 @@ function Analyze() {
                 <div role="tabpanel" className="p-5">
 
                   {tab === "detections" && (
-                    <DetectionResults
-                      detections={analysis.detections}
-                      selectedId={selectedDetection}
-                      onSelect={setSelectedDetection}
-                    />
+                    <div className="space-y-6">
+                      <section>
+                        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
+                          <ShieldAlert size={16} className="text-red-400" />
+                          {MODEL_LABEL[MODEL1]}
+                          <span className="text-xs font-normal text-slate-400">
+                            ({model1.length})
+                          </span>
+                        </h3>
+                        <p className="mb-3 text-xs text-slate-500">
+                          OPIXray YOLOv8. Drives the risk score and the verdict.
+                        </p>
+                        <DetectionResults
+                          detections={model1}
+                          selectedId={selectedDetection}
+                          onSelect={setSelectedDetection}
+                          emptyText="No prohibited objects were found in this scan."
+                        />
+                      </section>
+
+                      <section>
+                        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
+                          <Boxes size={16} className="text-amber-300" />
+                          {MODEL_LABEL[MODEL2]}
+                          <span className="text-xs font-normal text-slate-400">
+                            ({model2.length})
+                          </span>
+                        </h3>
+                        <p className="mb-3 text-xs text-slate-500">
+                          {analysis.cargo_detections?.model_name || "Model 2"}.
+                          Used for invoice matching only; it does not change
+                          the risk score or the verdict.
+                        </p>
+                        <CargoDetectionResults
+                          run={analysis.cargo_detections}
+                          detections={model2}
+                          selectedId={selectedDetection}
+                          onSelect={setSelectedDetection}
+                        />
+                      </section>
+                    </div>
                   )}
 
                   {tab === "risk" && !risk && (

@@ -2,6 +2,9 @@
 import { humanize } from "../utils/helpers";
 
 // Backend detections use normalized bounding boxes (0-1).
+// Model 1 boxes (prohibited objects) and Model 2 boxes (general cargo)
+// share this format. A detection tagged model === "MODEL2" is drawn in
+// amber; Model 1 boxes stay cyan, or red when prohibited.
 // The backend converts YOLO's centre boxes to TOP-LEFT x/y
 // (detection_service.py), so the default origin is "top-left".
 
@@ -57,23 +60,29 @@ function XrayPreview({
 
             {/* DETECTION BOXES */}
             {detections.map((d) => {
-              const active = selectedId === d.id;
-              const prohibited = Boolean(d.is_prohibited);
+              const key = d.key ?? d.id;
+              const active = selectedId === key;
+              const cargo = d.model === "MODEL2";
+              const prohibited = !cargo && Boolean(d.is_prohibited);
 
-              const borderColor = prohibited
-                ? "border-red-400"
-                : "border-cyan-400";
+              const borderColor = cargo
+                ? "border-amber-400 border-dashed"
+                : prohibited
+                  ? "border-red-400"
+                  : "border-cyan-400";
 
-              const labelColor = prohibited
-                ? "bg-red-600"
-                : "bg-cyan-600";
+              const labelColor = cargo
+                ? "bg-amber-600"
+                : prohibited
+                  ? "bg-red-600"
+                  : "bg-cyan-600";
 
               return (
                 <button
-                  key={d.id}
+                  key={key}
                   type="button"
                   onClick={() =>
-                    onSelect?.(active ? null : d.id)
+                    onSelect?.(active ? null : key)
                   }
                   style={toStyle(d, origin)}
                   aria-label={`${humanize(d.item_label)}, ${Math.round(
@@ -101,6 +110,7 @@ function XrayPreview({
                       ${labelColor}
                     `}
                   >
+                    {cargo ? "M2 · " : d.model ? "M1 · " : ""}
                     {humanize(d.item_label)}{" "}
                     {Math.round(d.confidence * 100)}%
                   </span>
@@ -127,18 +137,25 @@ function XrayPreview({
         bg-[#0c2035]
         px-4 py-3
       ">
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4">
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" />
             <span className="text-xs text-slate-300">
-              Detected object
+              Model 1 object
             </span>
           </div>
 
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 rounded-sm bg-red-500" />
             <span className="text-xs text-slate-300">
-              Prohibited object
+              Prohibited object (Model 1)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="h-2.5 w-2.5 rounded-sm bg-amber-400" />
+            <span className="text-xs text-slate-300">
+              General cargo (Model 2)
             </span>
           </div>
         </div>

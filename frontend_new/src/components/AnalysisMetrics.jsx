@@ -1,18 +1,26 @@
-
 import {
   ScanSearch,
   ShieldAlert,
+  Boxes,
   Gauge,
-  Clock,
+  Cpu,
+  FileSearch,
+  ShieldCheck,
 } from "lucide-react";
 
-import { formatDateTime } from "../utils/helpers";
+import { Badge, RiskBadge, VerdictBadge } from "./ui/Badge";
+import { formatDateTime, formatNumber } from "../utils/helpers";
+import {
+  model1Status,
+  model2Status,
+  model2Detections,
+} from "../utils/detections";
 
 // =====================================================
 // INDIVIDUAL METRIC TILE
 // =====================================================
 
-function Tile({ icon: Icon, label, value, tone }) {
+function Tile({ icon: Icon, label, value, tone, hint }) {
   return (
     <div className="
       rounded-xl border border-slate-700
@@ -26,70 +34,144 @@ function Tile({ icon: Icon, label, value, tone }) {
         {label}
       </div>
 
-      <p className="mt-3 break-words text-xl font-bold leading-snug text-white">
+      <div className="mt-3 break-words text-xl font-bold leading-snug text-white">
         {value}
-      </p>
+      </div>
+
+      {hint && (
+        <p className="mt-1 text-xs leading-snug text-slate-500" title={hint}>
+          <span className="line-clamp-2">{hint}</span>
+        </p>
+      )}
     </div>
   );
 }
 
+function invoiceTile(comparison) {
+  if (!comparison || comparison.status === "no_invoice") {
+    return { value: "No invoice", hint: "Nothing to compare against the scan." };
+  }
+  if (comparison.status !== "success") {
+    return { value: "Failed", hint: (comparison.notes || []).join(" ") };
+  }
+  const s = comparison.summary || {};
+  const flagged = (s.undeclared || 0) + (s.possible_undeclared || 0);
+  return {
+    value: `${s.matched ?? 0} matched`,
+    hint: `${flagged} undeclared · ${s.needs_verification ?? 0} need verification`,
+  };
+}
+
 // =====================================================
-// ANALYSIS METRICS
-// All values are derived from AnalysisResult.
+// UNIFIED INSPECTION SUMMARY
+// One row of facts for the whole scan, from both models.
+// All values come from AnalysisResult; nothing is estimated.
+// Model 2 counts are shown, but only Model 1 feeds the risk
+// score and the verdict.
 // =====================================================
 
 function AnalysisMetrics({ analysis }) {
-  const detections = analysis?.detections ?? [];
+  const model1 = analysis?.detections ?? [];
+  const model2 = model2Detections(analysis);
 
-  const prohibited = detections.filter(
-    (d) => d.is_prohibited
-  ).length;
+  const prohibited = model1.filter((d) => d.is_prohibited).length;
+  const total = model1.length + model2.length;
 
-  const avg = detections.length
-    ? `${Math.round(
-        (detections.reduce(
-          (sum, d) => sum + Number(d.confidence),
-          0
-        ) / detections.length) * 100
-      )}%`
-    : "—";
+  const m1 = model1Status(analysis);
+  const m2 = model2Status(analysis);
+  const invoice = invoiceTile(analysis?.invoice_comparison);
+  const risk = analysis?.risk_assessment;
 
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <section aria-label="Unified inspection summary" className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-cyan-400">
+          Unified inspection summary
+        </h2>
+        <p className="text-xs text-slate-500">
+          {analysis?.scan?.uploaded_at
+            ? `Scan ${analysis.scan.status ?? ""} · ${formatDateTime(analysis.scan.uploaded_at)} · `
+            : ""}
+          AI-generated evidence. Risk and verdict use Model 1 only.
+        </p>
+      </div>
 
-      <Tile
-        icon={ScanSearch}
-        label="Objects detected"
-        value={detections.length}
-        tone="text-cyan-400"
-      />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Tile
+          icon={ScanSearch}
+          label="Total objects detected"
+          value={total}
+          tone="text-cyan-400"
+          hint={`${model1.length} by Model 1 · ${model2.length} by Model 2`}
+        />
 
-      <Tile
-        icon={ShieldAlert}
-        label="Prohibited items"
-        value={prohibited}
-        tone={prohibited ? "text-red-400" : "text-emerald-400"}
-      />
+        <Tile
+          icon={ShieldAlert}
+          label="Prohibited objects (Model 1)"
+          value={prohibited}
+          tone={prohibited ? "text-red-400" : "text-emerald-400"}
+        />
 
-      <Tile
-        icon={Gauge}
-        label="Avg. confidence"
-        value={avg}
-        tone="text-blue-400"
-      />
+        <Tile
+          icon={Boxes}
+          label="General cargo (Model 2)"
+          value={model2.length}
+          tone="text-amber-400"
+        />
 
-      <Tile
-        icon={Clock}
-        label={`Scan ${analysis?.scan?.status ?? "Status"}`}
-        value={
-          analysis?.scan?.uploaded_at
-            ? formatDateTime(analysis.scan.uploaded_at)
-            : "—"
-        }
-        tone="text-slate-400"
-      />
+        <Tile
+          icon={Gauge}
+          label="Risk assessment"
+          value={
+            risk ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span>
+                  {formatNumber(risk.risk_score, 1)}
+                  <span className="text-sm font-medium text-slate-400"> / 100</span>
+                </span>
+                <RiskBadge level={risk.risk_level} />
+              </span>
+            ) : (
+              "—"
+            )
+          }
+          tone="text-blue-400"
+        />
 
-    </div>
+        <Tile
+          icon={Cpu}
+          label="Model 1 status"
+          value={<Badge tone={m1.tone}>{m1.label}</Badge>}
+          tone="text-cyan-400"
+          hint={m1.detail}
+        />
+
+        <Tile
+          icon={Cpu}
+          label="Model 2 status"
+          value={<Badge tone={m2.tone}>{m2.label}</Badge>}
+          tone="text-amber-400"
+          hint={m2.detail}
+        />
+
+        <Tile
+          icon={FileSearch}
+          label="Invoice comparison"
+          value={invoice.value}
+          tone="text-cyan-400"
+          hint={invoice.hint}
+        />
+
+        <Tile
+          icon={ShieldCheck}
+          label="Final verdict"
+          value={
+            analysis?.verdict ? <VerdictBadge verdict={analysis.verdict} /> : "—"
+          }
+          tone="text-emerald-400"
+        />
+      </div>
+    </section>
   );
 }
 

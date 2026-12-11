@@ -14,6 +14,7 @@ function DetectionResults({
   detections = [],
   selectedId,
   onSelect,
+  emptyText = "The detector did not flag any items in this scan.",
 }) {
   const [expanded, setExpanded] = useState(null);
 
@@ -34,7 +35,7 @@ function DetectionResults({
         </p>
 
         <p className="mt-1 text-sm text-slate-400">
-          The detector did not flag any items in this scan.
+          {emptyText}
         </p>
       </div>
     );

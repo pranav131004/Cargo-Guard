@@ -12,6 +12,7 @@ import {
   INVOICE_VALIDATION_META,
 } from "../utils/constants";
 import { formatCurrency, formatNumber, humanize } from "../utils/helpers";
+import { SOURCE_LABEL } from "../utils/detections";
 
 // =====================================================
 // INVOICE EXTRACTION + INVOICE vs X-RAY COMPARISON
@@ -181,11 +182,23 @@ export function Matching({ comparison }) {
   const undeclared = comparison.undeclared || [];
   const discrepancies = comparison.discrepancies || [];
   const low = comparison.low_confidence || [];
+  const sources = comparison.detection_sources || [];
 
   return (
     <div className="space-y-4">
       {comparison.summary?.text && (
         <p className="text-sm font-medium text-slate-200">{comparison.summary.text}</p>
+      )}
+
+      {sources.length > 0 && (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+          Detections used:
+          {sources.map((s) => (
+            <Badge key={s} tone={s === "CARGO_MODEL" ? "amber" : "blue"}>
+              {SOURCE_LABEL[s] || humanize(s)}
+            </Badge>
+          ))}
+        </p>
       )}
 
       {undeclared.length > 0 && (

@@ -39,3 +39,6 @@ venv/
 *.pt
 *.pth
 *.onnx
+
+# Test caches
+.pytest_cache/
