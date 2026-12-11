@@ -121,19 +121,34 @@ def group_text_by_rows(texts, boxes):
     return _group_items(items)
 
 
+OCR_IMAGE_PADDING = 20
+
+
 def _preprocess(image_path: str) -> str:
     with Image.open(image_path) as source:
         image = ImageOps.grayscale(source)
         image = ImageOps.autocontrast(image)
         image = ImageEnhance.Contrast(image).enhance(1.35)
-        image = image.resize((image.width * 2, image.height * 2), Image.Resampling.LANCZOS)
+
+        # Add a white border so text near image edges has some space.
+        image = ImageOps.expand(
+            image,
+            border=OCR_IMAGE_PADDING,
+            fill=255
+        )
+
+        image = image.resize(
+            (image.width * 2, image.height * 2),
+            Image.Resampling.LANCZOS
+        )
         image = image.filter(ImageFilter.SHARPEN)
+
         temp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
         path = temp.name
         temp.close()
+
         image.save(path)
         return path
-
 
 def _image_result(path: str) -> dict:
     primary = run_paddle_ocr(path)
