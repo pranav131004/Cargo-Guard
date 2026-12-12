@@ -28,6 +28,7 @@ from app.schemas.schemas import (
     ContainerAssignmentCreate,
     ContainerAssignmentOut,
     IoTDeviceCreate,
+    IoTDeviceMove,
     IoTDeviceOut,
 )
 
@@ -188,6 +189,47 @@ def list_iot_devices(
         .order_by(IoTDevice.created_at.desc())
         .all()
     )
+
+
+# =====================================================
+# MOVE AN IOT DEVICE TO ANOTHER CONTAINER
+# =====================================================
+
+@router.patch(
+    "/devices/{device_id}",
+    response_model=IoTDeviceOut,
+)
+def move_iot_device(
+    device_id: str,
+    payload: IoTDeviceMove,
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Link a registered device (e.g. ESP32-01) to another container. Its next
+    readings are stored for the new container and that container's active
+    shipment. Readings already stored keep the container they were recorded
+    for, so the old container's history is unchanged.
+    """
+    device = db.query(IoTDevice).filter(IoTDevice.device_id == device_id).first()
+    if not device:
+        raise HTTPException(status_code=404, detail="IoT device not found")
+
+    container = db.query(Container).filter(Container.id == payload.container_id).first()
+    if not container:
+        raise HTTPException(status_code=404, detail="Container not found. Verify the container ID.")
+
+    if device.container_id == container.id:
+        return device
+
+    device.container_id = container.id
+    try:
+        db.commit()
+        db.refresh(device)
+    except Exception:
+        db.rollback()
+        raise
+    return device
 
 
 # =====================================================

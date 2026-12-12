@@ -325,6 +325,11 @@ class IoTDeviceCreate(BaseModel):
     device_type: str = "ESP32"
 
 
+class IoTDeviceMove(BaseModel):
+    # Container the device reports for from now on
+    container_id: uuid.UUID
+
+
 class IoTDeviceOut(BaseModel):
     id: uuid.UUID
     device_id: str
