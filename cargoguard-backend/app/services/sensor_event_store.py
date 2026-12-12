@@ -62,7 +62,8 @@ def _extend(row: SensorEvent, ev: Dict[str, Any]) -> bool:
     """Grow an existing event with a newer view of it. Never shrinks it."""
     new_ids = _ids(ev["reading_ids"])
     old_ids = list(row.reading_ids or [])
-    added = [i for i in new_ids if i not in old_ids]
+    known = set(old_ids)  # a long event (e.g. LONG_STOP) can hold tens of thousands of ids
+    added = [i for i in new_ids if i not in known]
 
     old_end = row.ended_at
     new_end = ev["ended_at"]
@@ -170,8 +171,10 @@ def process_shipment_events(
     }
 
 
-# Last automatic run per shipment (time.monotonic()), for the throttle below
+# Last automatic run per shipment (time.monotonic()), for the throttle below,
+# and shipments whose automatic run is still in progress
 _last_auto_run: Dict[uuid.UUID, float] = {}
+_auto_running: set = set()
 _last_auto_run_lock = threading.Lock()
 
 
@@ -182,6 +185,9 @@ def _door_changed(db: Session, shipment_id: uuid.UUID, reading: Any) -> bool:
     previous = (
         db.query(SensorReading.door_open)
         .filter(
+            # container_id first: served by idx_sensor_readings_container
+            # (container_id, recorded_at DESC) instead of a full table scan
+            SensorReading.container_id == reading.container_id,
             SensorReading.shipment_id == shipment_id,
             SensorReading.recorded_at < reading.recorded_at,
             SensorReading.door_open.isnot(None),
@@ -199,10 +205,13 @@ def _claim_auto_run(shipment_id: uuid.UUID, force: bool) -> bool:
     interval = float(settings.sensor_events_min_interval_seconds or 0)
     now = time.monotonic()
     with _last_auto_run_lock:
+        if not force and shipment_id in _auto_running:
+            return False  # the run in progress (or the next one) includes this reading
         last = _last_auto_run.get(shipment_id)
         if not force and interval > 0 and last is not None and now - last < interval:
             return False
         _last_auto_run[shipment_id] = now
+        _auto_running.add(shipment_id)
         return True
 
 
@@ -218,7 +227,11 @@ def process_after_reading(db: Session, shipment_id: uuid.UUID, reading: Any = No
     try:
         if not _claim_auto_run(shipment_id, force=_door_changed(db, shipment_id, reading)):
             return
-        process_shipment_events(db, shipment_id)
+        try:
+            process_shipment_events(db, shipment_id)
+        finally:
+            with _last_auto_run_lock:
+                _auto_running.discard(shipment_id)
     except Exception:  # noqa: BLE001 - must never break sensor ingest
         logger.exception("Sensor event processing failed for shipment %s", shipment_id)
         try:

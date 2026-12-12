@@ -17,6 +17,7 @@ from app.models.models import (
 )
 from app.services.digital_twin import freshness
 from app.services.inspection_cases import CASE_STAGES, list_cases
+from app.services.inspection_report import _EVENT_LIST_OPTIONS
 from app.services.sensor_event_store import REVIEW_UNREVIEWED, acknowledgements_for, review_status
 from app.schemas.schemas import DashboardSummary
 
@@ -74,8 +75,11 @@ def get_summary(
             verdicts[case["verdict"]] += 1
 
     # Sensor events: newest across all containers, and unreviewed alerts
-    recent = db.query(SensorEvent).order_by(SensorEvent.started_at.desc()).limit(8).all()
-    alerts = db.query(SensorEvent).filter(SensorEvent.severity == "ALERT").all()
+    # Listed without their evidence columns (see inspection_report._EVENT_LIST_OPTIONS)
+    recent = (db.query(SensorEvent).options(*_EVENT_LIST_OPTIONS)
+              .order_by(SensorEvent.started_at.desc()).limit(8).all())
+    alerts = (db.query(SensorEvent.id)
+              .filter(SensorEvent.severity == "ALERT").all())
     acks = acknowledgements_for(db, [e.id for e in recent] + [e.id for e in alerts])
     recent_events = [{
         "id": e.id,

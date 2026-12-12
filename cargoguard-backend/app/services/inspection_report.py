@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.config import settings
 from app.models.models import (
@@ -231,6 +231,7 @@ class ReportLookup:
     def events(self, shipment_id) -> List[SensorEvent]:
         return (
             self.db.query(SensorEvent)
+            .options(*_EVENT_LIST_OPTIONS)
             .filter(SensorEvent.shipment_id == shipment_id)
             .order_by(SensorEvent.started_at.asc())
             .all()
@@ -249,6 +250,12 @@ class ReportLookup:
 
     def has_device(self, container_id) -> bool:
         return self.db.query(IoTDevice).filter(IoTDevice.container_id == container_id).first() is not None
+
+
+# Events are listed without their supporting-reading evidence (reading_ids,
+# readings): a long event can hold tens of thousands of ids, and lists and
+# reports never show them. GET /sensor-events/{id} still returns them.
+_EVENT_LIST_OPTIONS = (defer(SensorEvent.reading_ids), defer(SensorEvent.readings))
 
 
 def _newest(rows, attr):
@@ -368,7 +375,8 @@ class BatchReportLookup(ReportLookup):
         } if since else set()
 
         self._events: Dict[Any, List[SensorEvent]] = {sid: [] for sid in ids}
-        for e in (db.query(SensorEvent).filter(SensorEvent.shipment_id.in_(ids))
+        for e in (db.query(SensorEvent).options(*_EVENT_LIST_OPTIONS)
+                  .filter(SensorEvent.shipment_id.in_(ids))
                   .order_by(SensorEvent.started_at.asc()).all()):
             self._events[e.shipment_id].append(e)
         self._acks = acknowledgements_for(db, [e.id for rows in self._events.values() for e in rows])

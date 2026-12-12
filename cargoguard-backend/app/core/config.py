@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     db_pool_size: int = 5
     db_max_overflow: int = 5
     db_pool_timeout_seconds: int = 30
+    # Give up connecting to the database after this many seconds (PostgreSQL),
+    # so a lost internet connection fails fast instead of hanging requests.
+    db_connect_timeout_seconds: int = 10
 
     # Combined lifecycle assessment (GET /shipments/{id}/inspection-report):
     # baseline vs destination SSIM similarity (%) below this is an X-ray change.

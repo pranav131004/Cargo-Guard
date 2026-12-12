@@ -9,6 +9,7 @@ _pool_args = (
         "pool_size": settings.db_pool_size,
         "max_overflow": settings.db_max_overflow,
         "pool_timeout": settings.db_pool_timeout_seconds,
+        "connect_args": {"connect_timeout": settings.db_connect_timeout_seconds},
     }
     if settings.database_url.startswith("postgresql")
     else {}

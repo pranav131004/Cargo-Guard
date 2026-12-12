@@ -75,6 +75,9 @@ class FakeQuery:
         self.entities = entities
         self.group = None
 
+    def options(self, *opts):  # loader options (defer...) change nothing here
+        return self
+
     def group_by(self, *columns):
         self.group = columns
         return self

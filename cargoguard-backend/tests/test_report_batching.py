@@ -179,3 +179,14 @@ def test_dashboard_and_container_status_use_few_queries(env):
         env.statements.clear()
         assert env.client.get(url).status_code == 200
         assert len(env.statements) < limit, (url, len(env.statements))
+
+
+def test_event_lists_skip_the_evidence_columns(env):
+    db = env.db
+    _varied_world(db)
+    for url in ("/inspections/cases", "/dashboard/summary"):
+        env.statements.clear()
+        assert env.client.get(url).status_code == 200
+        event_selects = [s for s in env.statements if "FROM sensor_events" in s]
+        assert event_selects, url
+        assert not any("reading_ids" in s or "sensor_events.readings" in s for s in event_selects), url

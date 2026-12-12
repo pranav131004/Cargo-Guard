@@ -73,6 +73,7 @@ def env(monkeypatch):
     clock = Clock()
     monkeypatch.setattr(sensor_event_store.time, "monotonic", clock)
     monkeypatch.setattr(sensor_event_store, "_last_auto_run", {})
+    monkeypatch.setattr(sensor_event_store, "_auto_running", set())
 
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False},
                            poolclass=StaticPool)
@@ -233,3 +234,38 @@ def test_postgres_pool_stays_below_the_supabase_limit():
     assert pool.size() == settings.db_pool_size == 5
     assert pool._max_overflow == settings.db_max_overflow == 5
     assert settings.db_pool_size + settings.db_max_overflow < 15
+
+
+# --- long events and overlapping runs ---------------------------------------------
+
+def test_extending_a_long_event_is_fast_and_unchanged():
+    import time as _time
+    from types import SimpleNamespace as NS
+    ids = [str(uuid.uuid4()) for _ in range(40000)]  # ~11 h of one-per-second readings
+    row = NS(reading_ids=ids[:39990], readings=[], ended_at=None, details={},
+             peak_value=None, message="", started_at=None)
+    ev = {"reading_ids": ids, "readings": [], "ended_at": None, "peak_value": None,
+          "details": {}, "message": "still stopped"}
+    t = _time.perf_counter()
+    assert sensor_event_store._extend(row, ev) is True
+    assert _time.perf_counter() - t < 1.0          # was quadratic: minutes at this size
+    assert row.reading_ids == ids                  # same ids, same order, no duplicates
+
+
+def test_no_second_automatic_run_while_one_is_running(env):
+    sid = env.ship.id
+    assert sensor_event_store._claim_auto_run(sid, force=False) is True
+    env.clock.now += 120                           # interval passed, but still running
+    assert sensor_event_store._claim_auto_run(sid, force=False) is False
+    assert sensor_event_store._claim_auto_run(sid, force=True) is True   # door change
+    sensor_event_store._auto_running.discard(sid)
+    env.clock.now += 120
+    assert sensor_event_store._claim_auto_run(sid, force=False) is True
+
+
+def test_running_flag_is_cleared_even_when_processing_fails(env, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("database busy")
+    monkeypatch.setattr(sensor_event_store, "process_shipment_events", boom)
+    env.post()
+    assert env.ship.id not in sensor_event_store._auto_running

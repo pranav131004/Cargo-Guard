@@ -53,6 +53,9 @@ class _CountQuery:
     def limit(self, *a):
         return self
 
+    def options(self, *a):  # loader options (defer) on the events queries
+        return self
+
     def scalar(self):
         return 0
 
