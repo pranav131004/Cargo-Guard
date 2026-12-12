@@ -359,3 +359,10 @@ export const releaseContainerShipment = (containerId) =>
 // =====================================================
 
 export const listInspectionCases = () => apiRequest("/inspections/cases");
+
+// Link a registered device to another container; its next readings go there
+export const moveIoTDevice = (deviceId, containerId) =>
+  apiRequest(`/containers/devices/${encodeURIComponent(deviceId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ container_id: containerId }),
+  });

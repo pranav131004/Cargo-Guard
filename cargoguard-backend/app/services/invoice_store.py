@@ -81,15 +81,20 @@ def compare_scan_with_invoice(
     return result
 
 
-def comparison_for_scan(db: Session, shipment, detections, cargo_run: Any = None) -> Optional[InvoiceComparisonOut]:
+_FETCH = object()
+
+
+def comparison_for_scan(db: Session, shipment, detections, cargo_run: Any = None,
+                        invoice: Any = _FETCH) -> Optional[InvoiceComparisonOut]:
     """
     Comparison for the scan response. None when the shipment has no invoice.
     Never raises: a failure here must not break the upload or results call.
+    `invoice`: the shipment's invoice row (or None) if already loaded.
     """
     if shipment is None:
         return None
     try:
-        row = get_invoice(db, shipment.id)
+        row = get_invoice(db, shipment.id) if invoice is _FETCH else invoice
         if row is None:
             return None
         return compare_scan_with_invoice(

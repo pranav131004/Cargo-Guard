@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Boxes, Plus, RefreshCw, Wifi, WifiOff } from "lucide-react";
 
@@ -92,7 +92,13 @@ function Containers() {
   const [refreshing, setRefreshing] = useState(false);
   const [showForm, setShowForm] = useState(false);
 
+  // A refresh is skipped while the previous one is still running, so slow
+  // responses never pile up (each open request holds a database connection)
+  const inFlight = useRef(false);
+
   const load = useCallback(async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       const data = await listContainersWithStatus();
       setRows(Array.isArray(data) ? data : []);
@@ -100,6 +106,7 @@ function Containers() {
     } catch (err) {
       setError(err.message);
     } finally {
+      inFlight.current = false;
       setRefreshing(false);
     }
   }, []);

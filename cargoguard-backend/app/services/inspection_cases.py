@@ -37,6 +37,7 @@ from app.services.inspection_report import (
     STATUS_DECIDED,
     STATUS_IN_TRANSIT,
     STATUS_REGISTERED,
+    BatchReportLookup,
     build_inspection_report,
 )
 from app.services.inspection_stages import STAGE_BASELINE, STAGE_DESTINATION
@@ -133,6 +134,9 @@ def summarize_cases(db: Session, shipments: Iterable[Shipment]) -> List[Dict[str
     } if container_ids else {}
 
     cases = []
+    # Reports for every scanned shipment from one set of batched queries
+    lookup = BatchReportLookup(db, [s for s in shipments if s.id in scanned])
+
     for shipment in shipments:
         has_invoice = shipment.id in invoiced
         assignment = assignments.get(shipment.id)
@@ -164,7 +168,7 @@ def summarize_cases(db: Session, shipments: Iterable[Shipment]) -> List[Dict[str
             })
             continue
 
-        report = build_inspection_report(db, shipment)
+        report = build_inspection_report(db, shipment, lookup)
         assessment = report["assessment"]
         verdict = assessment.get("verdict")
 

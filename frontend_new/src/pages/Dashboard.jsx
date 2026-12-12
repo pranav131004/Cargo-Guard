@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertTriangle, Boxes, ClipboardList, LayoutDashboard, RefreshCw,
@@ -23,12 +23,23 @@ function Dashboard() {
   const [partial, setPartial] = useState("");
   const [refreshing, setRefreshing] = useState(false);
 
+  // A refresh is skipped while the previous one is still running, so slow
+  // responses never pile up (each open request holds a database connection)
+  const inFlight = useRef(false);
+
   const load = useCallback(async () => {
-    const [s, c, h] = await Promise.allSettled([
-      getDashboardSummary(),
-      listInspectionCases(),
-      getHistory(),
-    ]);
+    if (inFlight.current) return;
+    inFlight.current = true;
+    let s, c, h;
+    try {
+      [s, c, h] = await Promise.allSettled([
+        getDashboardSummary(),
+        listInspectionCases(),
+        getHistory(),
+      ]);
+    } finally {
+      inFlight.current = false;
+    }
     if (s.status === "fulfilled") {
       setSummary(s.value);
       setError("");

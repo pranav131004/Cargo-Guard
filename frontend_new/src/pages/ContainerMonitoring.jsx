@@ -21,6 +21,7 @@ import {
   listShipments,
   assignShipmentToContainer,
   registerIoTDevice,
+  moveIoTDevice,
 } from "../services/api";
 
 import { useToast } from "../context/ToastContext";
@@ -215,19 +216,104 @@ function DigitalTwinSection({ digitalTwin, scanLabel }) {
   );
 }
 
-// Register an ESP32 for this container (POST /containers/devices)
-function RegisterDeviceModal({ open, containerId, onClose, onDone }) {
+// Link a device to this container: move an already registered ESP32 here
+// (PATCH /containers/devices/{id}) or register a new device ID
+// (POST /containers/devices). Readings already stored stay with the
+// container they were recorded for.
+function LinkDeviceModal({ open, containerId, allDevices, containerName, onClose, onDone }) {
+  const movable = allDevices.filter((d) => d.container_id !== containerId);
+  const [mode, setMode] = useState(movable.length ? "move" : "new");
+  const [moveId, setMoveId] = useState("");
   const [deviceId, setDeviceId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const picked = movable.find((d) => d.device_id === moveId);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError("");
+    if (mode === "move" && !moveId) return setError("Choose the device to move.");
+    if (mode === "new" && !deviceId.trim()) return setError("Device ID is required.");
+    setSaving(true);
+    try {
+      if (mode === "move") {
+        await moveIoTDevice(moveId, containerId);
+        onDone(`${moveId} now reports for this container`);
+      } else {
+        await registerIoTDevice({ device_id: deviceId.trim(), container_id: containerId, device_type: "ESP32" });
+        onDone(`Device ${deviceId.trim()} registered`);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Link IoT device" subtitle="Choose which ESP32 sends this container's readings">
+      <form onSubmit={submit} className="space-y-4">
+        <div className="flex gap-4 text-sm text-slate-300">
+          <label className="flex items-center gap-2">
+            <input type="radio" name="link-mode" checked={mode === "move"} disabled={!movable.length} onChange={() => setMode("move")} />
+            Move an existing device here
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="link-mode" checked={mode === "new"} onChange={() => setMode("new")} />
+            Register a new device ID
+          </label>
+        </div>
+
+        {mode === "move" ? (
+          <>
+            <Field label="Device" required htmlFor="move-dev">
+              <select id="move-dev" className={inputClass} value={moveId} onChange={(e) => setMoveId(e.target.value)}>
+                <option value="">Select a device…</option>
+                {movable.map((d) => (
+                  <option key={d.id} value={d.device_id}>
+                    {d.device_id} — {containerName(d.container_id)} · last seen {timeAgo(d.last_seen_at)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {picked && (
+              <InlineAlert tone="warning">
+                {picked.device_id}&apos;s next readings will be stored for this container.{" "}
+                {picked.container_id ? `${containerName(picked.container_id)} keeps its earlier readings but receives no new ones.` : ""}{" "}
+                No firmware change is needed if CONTAINER_ID in secrets.h is empty.
+              </InlineAlert>
+            )}
+          </>
+        ) : (
+          <Field label="Device ID" required htmlFor="dev" hint="Must match DEVICE_ID in the ESP32 firmware settings (secrets.h).">
+            <input id="dev" className={inputClass} value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="e.g. ESP32-02" />
+          </Field>
+        )}
+
+        {error && <p className="text-sm text-red-400">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={saving}>{mode === "move" ? "Move device here" : "Register"}</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Send this container's device to another container (PATCH /containers/devices/{id})
+function MoveDeviceModal({ open, device, containers, currentId, onClose, onDone }) {
+  const targets = containers.filter((c) => c.id !== currentId);
+  const [target, setTarget] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const submit = async (e) => {
     e.preventDefault();
-    if (!deviceId.trim()) return setError("Device ID is required.");
+    if (!target) return setError("Choose the container.");
     setSaving(true);
     setError("");
     try {
-      await registerIoTDevice({ device_id: deviceId.trim(), container_id: containerId, device_type: "ESP32" });
-      onDone(`Device ${deviceId.trim()} registered`);
+      await moveIoTDevice(device.device_id, target);
+      onDone(target, `${device.device_id} now reports for ${targets.find((c) => c.id === target)?.container_number}`);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -235,15 +321,22 @@ function RegisterDeviceModal({ open, containerId, onClose, onDone }) {
     }
   };
   return (
-    <Modal open={open} onClose={onClose} title="Register IoT device" subtitle="Link an ESP32 to this container">
+    <Modal open={open} onClose={onClose} title={`Move ${device?.device_id || "device"}`} subtitle="Its next readings go to the container you choose">
       <form onSubmit={submit} className="space-y-4">
-        <Field label="Device ID" required htmlFor="dev" hint="Must match DEVICE_ID in the ESP32 firmware settings (secrets.h).">
-          <input id="dev" className={inputClass} value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="e.g. ESP32-02" />
+        <Field label="New container" required htmlFor="move-to">
+          <select id="move-to" className={inputClass} value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">Select a container…</option>
+            {targets.map((c) => <option key={c.id} value={c.id}>{c.container_number}</option>)}
+          </select>
         </Field>
+        <InlineAlert tone="warning">
+          This container keeps its earlier readings and events but receives no new ones. The new container needs an
+          active shipment, or its readings are rejected until one is assigned.
+        </InlineAlert>
         {error && <p className="text-sm text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={saving}>Register</Button>
+          <Button type="submit" loading={saving}>Move device</Button>
         </div>
       </form>
     </Modal>
@@ -305,6 +398,7 @@ function ContainerMonitoring() {
   const [container, setContainer] = useState(null);
   const [readings, setReadings] = useState([]);
   const [devices, setDevices] = useState([]);
+  const [allDevices, setAllDevices] = useState([]); // every registered device (to move one here)
   const [shipments, setShipments] = useState([]);
   const [digitalTwin, setDigitalTwin] = useState(null);
 
@@ -315,6 +409,7 @@ function ContainerMonitoring() {
   const [warning, setWarning] = useState("");
 
   const requestRef = useRef(0);
+  const inFlightRef = useRef(null);
   const containerIdRef = useRef(null); // container whose data is on screen
 
   const [listError, setListError] = useState("");
@@ -348,18 +443,27 @@ function ContainerMonitoring() {
     };
   }, [listAttempt]);
 
-  const loadMonitoringData = useCallback(async (containerId, manual = false) => {
+  const loadMonitoringData = useCallback(async (containerId, manual = false, background = false) => {
     if (!containerId) return;
+    // Background refresh skipped while this container's last load still runs
+    if (background && inFlightRef.current === containerId) return;
+    inFlightRef.current = containerId;
 
     const ticket = ++requestRef.current;
 
-    const [c, r, d, s, t] = await Promise.allSettled([
-      getContainer(containerId),
-      getContainerSensorReadings(containerId, 100),
-      listIoTDevices(),
-      listShipments(),
-      getDigitalTwin(containerId),
-    ]);
+    let results;
+    try {
+      results = await Promise.allSettled([
+        getContainer(containerId),
+        getContainerSensorReadings(containerId, 100),
+        listIoTDevices(),
+        listShipments(),
+        getDigitalTwin(containerId),
+      ]);
+    } finally {
+      if (inFlightRef.current === containerId) inFlightRef.current = null;
+    }
+    const [c, r, d, s, t] = results;
 
     if (ticket !== requestRef.current) return;
 
@@ -403,6 +507,7 @@ function ContainerMonitoring() {
         : containerData.devices || [];
 
     setDevices(deviceList.filter((x) => x.container_id === containerId));
+    setAllDevices(deviceList);
     setShipments(s.status === "fulfilled" ? toList(s.value) : []);
 
     if (t.status === "fulfilled") {
@@ -425,7 +530,7 @@ function ContainerMonitoring() {
 
     // Background refresh: quiet (the toast is only for the Refresh button)
     const interval = setInterval(
-      () => loadMonitoringData(activeId, false),
+      () => loadMonitoringData(activeId, false, true),
       REFRESH_MS
     );
 
@@ -661,7 +766,7 @@ function ContainerMonitoring() {
             </div>
             <div className="flex flex-wrap gap-2">
               {devices.length === 0 && (
-                <Button variant="secondary" onClick={() => setModal("device")}>Register device</Button>
+                <Button variant="secondary" onClick={() => setModal("device")}>Link device</Button>
               )}
               {!activeShipment && (
                 <Button variant="secondary" onClick={() => setModal("assign")}>Assign shipment</Button>
@@ -677,12 +782,30 @@ function ContainerMonitoring() {
         </div>
       </Card>
 
-      <RegisterDeviceModal
-        open={modal === "device"}
-        containerId={activeId}
-        onClose={() => setModal(null)}
-        onDone={actionDone}
-      />
+      {modal === "device" && (
+        <LinkDeviceModal
+          open
+          containerId={activeId}
+          allDevices={allDevices}
+          containerName={(id) => containers.find((c) => c.id === id)?.container_number || "no container"}
+          onClose={() => setModal(null)}
+          onDone={actionDone}
+        />
+      )}
+      {modal === "move" && primaryDevice && (
+        <MoveDeviceModal
+          open
+          device={primaryDevice}
+          containers={containers}
+          currentId={activeId}
+          onClose={() => setModal(null)}
+          onDone={(targetId, message) => {
+            setModal(null);
+            toast.success(message);
+            switchContainer(targetId);
+          }}
+        />
+      )}
       <AssignShipmentModal
         open={modal === "assign"}
         containerId={activeId}
@@ -935,8 +1058,8 @@ function ContainerMonitoring() {
           {devices.length === 0 ? (
             <EmptyState
               icon={WifiOff}
-              title="No IoT device registered"
-              description="No device is linked to this container."
+              title="No IoT device linked"
+              description="Use Link device above to move your ESP32 here or register a new device ID."
             />
           ) : (
             <div className="space-y-4">
@@ -970,6 +1093,12 @@ function ContainerMonitoring() {
                 value={`${formatDateTime(primaryDevice.last_seen_at)} (${timeAgo(primaryDevice.last_seen_at)})`}
                 icon={Clock}
               />
+
+              {containers.length > 1 && (
+                <Button variant="secondary" onClick={() => setModal("move")}>
+                  Move {primaryDevice.device_id} to another container
+                </Button>
+              )}
 
               {otherDevices.length > 0 && (
                 <p className="text-xs text-slate-500">
