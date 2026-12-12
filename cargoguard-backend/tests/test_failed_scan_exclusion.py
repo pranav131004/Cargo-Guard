@@ -47,6 +47,12 @@ class _CountQuery:
     def group_by(self, *a):
         return self
 
+    def order_by(self, *a):  # newer dashboard queries (cases, events); no filter
+        return self
+
+    def limit(self, *a):
+        return self
+
     def scalar(self):
         return 0
 

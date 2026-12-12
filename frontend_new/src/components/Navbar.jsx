@@ -14,16 +14,9 @@ import {
   UserRound,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { SEARCH_ITEMS } from "../utils/navigation";
 
-const searchItems = [
-  { label: "Dashboard", description: "Overview and statistics", path: "/" },
-  { label: "Analyze", description: "Inspect cargo X-ray images", path: "/analyze" },
-  { label: "Shipments", description: "Manage cargo shipments", path: "/shipments" },
-  { label: "Smart Containers", description: "Monitor container sensors", path: "/containers" },
-  { label: "Inspection History", description: "View previous inspections", path: "/history" },
-  { label: "Officer Profile", description: "View officer account details", path: "/profile" },
-  { label: "Help", description: "Guides and support", path: "/help" },
-];
+const searchItems = SEARCH_ITEMS.map(({ label, description, to }) => ({ label, description, path: to }));
 
 function Navbar({ onOpenMenu }) {
   const navigate = useNavigate();

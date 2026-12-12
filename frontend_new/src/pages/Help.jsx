@@ -15,36 +15,36 @@ import { PageHeader, Card } from "../components/ui/Card";
 
 const STEPS = [
   {
-    icon: PackageSearch,
+    icon: Container,
     number: "01",
-    title: "Register or select a shipment",
-    text: "Open Shipments to register declared cargo details such as category, contents, weight and value, or select an existing shipment.",
-    to: "/shipments",
-    cta: "Go to Shipments",
+    title: "Receive the container",
+    text: "Containers lists every registered container with its ESP32 device, live status (online, stale, offline), last reading, door state and location. Register a new container there, then link its device and shipment on its Smart Container page.",
+    to: "/containers",
+    cta: "Go to Containers",
+  },
+  {
+    icon: PackageSearch,
+    number: "02",
+    title: "Start the inspection",
+    text: "Analyze X-ray guides you step by step. Pick the container: its active shipment (the inspection case) is found automatically. Upload the invoice once; it is read by OCR + Gemini and reused for every scan.",
+    to: "/analyze",
+    cta: "Go to Analyze X-ray",
   },
   {
     icon: ScanSearch,
-    number: "02",
-    title: "Upload the cargo X-ray",
-    text: "Open X-ray Analysis, select the shipment and upload its primary X-ray image. Invoice and reference X-ray uploads are optional.",
-    to: "/analyze",
-    cta: "Go to X-ray Analysis",
+    number: "03",
+    title: "Origin X-ray, transport, destination X-ray",
+    text: "Upload the origin X-ray before departure. Sensor readings and events are recorded during transport. On arrival, upload the destination X-ray: both YOLO models run again and it is compared with the origin X-ray (object differences and SSIM).",
+    to: "/inspections",
+    cta: "View inspection cases",
   },
   {
     icon: Gavel,
-    number: "03",
-    title: "Review results and make the final decision",
-    text: "Review detected objects and the risk assessment. The AI provides recommendations, but the customs officer makes the final decision and can add notes to the audit trail.",
+    number: "04",
+    title: "Review the combined result and decide",
+    text: "Inspection Results explains the verdict: both models, invoice matching, image comparison, container events and every factor behind it. The officer records the final decision, and the report can be printed or saved as PDF.",
     to: "/history",
     cta: "View Inspection History",
-  },
-  {
-    icon: Container,
-    number: "04",
-    title: "Monitor smart containers",
-    text: "Smart Containers displays available sensor readings, IoT device status, shipment information and digital-twin state.",
-    to: "/containers",
-    cta: "Go to Smart Containers",
   },
 ];
 
@@ -133,26 +133,31 @@ function Help() {
 
             <ul className="mt-4 list-disc space-y-2 pl-5 text-sm leading-6 text-slate-300">
               <li>
-                The X-ray detector (YOLOv8, trained on OPIXray) recognises five
-                classes only: folding, multi-tool, straight and utility knives,
-                and scissors. Other goods cannot be confirmed from the scan.
+                Model 1 (OPIXray) detects five prohibited classes: folding, multi-tool, straight and
+                utility knives, and scissors. Model 2 (LDXray) detects six general cargo classes:
+                mobile phone, power bank, laptop, tablet, liquid container and non-metallic lighter.
+                Other goods cannot be confirmed from the X-ray, and &ldquo;not detected&rdquo; is not proof
+                that an item is absent.
               </li>
               <li>
-                Invoice reading uses OCR and Gemini and can take 30 to 45
-                seconds. Gemini is sometimes busy; if the invoice fails, the
-                X-ray analysis still runs.
+                Invoice reading uses OCR and Gemini and can take 30 to 45 seconds. If Gemini is busy
+                and the invoice fails, you can retry or continue; missing evidence is reported.
               </li>
               <li>
-                SSIM and invoice matching are supporting evidence. They do not
-                change the risk score or verdict.
+                The per-scan risk score comes from Model 1. The combined verdict also weighs object
+                differences, invoice matching, SSIM and container events; SSIM or sensor events alone
+                never make a shipment suspicious, and missing sensor data is never treated as suspicious.
               </li>
               <li>
-                Container location is displayed as coordinates; a live
-                tracking map is not currently available.
+                Explainability shows Shapley contributions to the per-scan risk score. Image-level SHAP
+                (pixel heat maps) is not connected yet.
               </li>
               <li>
-                Smart container readings labelled simulated are not readings
-                from live hardware devices.
+                Location is shown as coordinates from the GPS module; there is no live map, and no GPS
+                route-deviation events yet.
+              </li>
+              <li>
+                Readings labelled simulated are test data, not readings from live hardware.
               </li>
             </ul>
           </div>

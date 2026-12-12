@@ -1,870 +1,482 @@
-
-import { useEffect, useMemo, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
+// Guided inspection of one container (the shipment is the inspection case):
+//   1 container -> 2 inspection case (active shipment, found automatically)
+//   -> 3 invoice (uploaded once, reused) -> 4 origin X-ray (BASELINE)
+//   -> 5 transport monitoring -> 6 destination X-ray (DESTINATION)
+//   -> 7 combined result (backend inspection report).
+// Every step's state comes from the backend (containers with status and
+// GET /shipments/{id}/inspection-report), so an inspection can be resumed.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ScanSearch,
-  Plus,
-  Loader2,
-  AlertTriangle,
-  RotateCcw,
-  PackageSearch,
-  FileText,
-  ImagePlus,
-  Ship,
-  X,
-  CheckCircle2,
-  ShieldAlert,
-  Boxes,
+  CheckCircle2, Circle, Container as ContainerIcon, FileText, Loader2,
+  Lock, PackageSearch, Radio, ScanSearch, ShieldCheck,
 } from "lucide-react";
 
 import {
+  assignShipmentToContainer,
+  getInspectionReport,
+  listContainersWithStatus,
   listShipments,
-  uploadScan,
   uploadInvoice,
-  storageUrl,
+  uploadScan,
 } from "../services/api";
 import { useToast } from "../context/ToastContext";
 import { INVOICE_ACCEPT } from "../utils/constants";
-import { toList } from "../utils/helpers";
-
-import {
-  PageHeader,
-  Card,
-  SectionHeader,
-  Button,
-  Field,
-  inputClass,
-} from "../components/ui/Card";
-
-import { InlineAlert } from "../components/ui/States";
+import { formatDateTime, humanize, toList } from "../utils/helpers";
+import { DEVICE_STATUS_META, timeAgo } from "../utils/inspection";
+import { Button, Card, Field, PageHeader, inputClass } from "../components/ui/Card";
+import { Badge, VerdictBadge } from "../components/ui/Badge";
+import { EmptyState, ErrorState, InlineAlert } from "../components/ui/States";
 import Modal from "../components/ui/Modal";
 import ShipmentForm from "../components/ShipmentForm";
 import XrayUploader from "../components/XrayUploader";
-import XrayPreview from "../components/XrayPreview";
-import DetectionResults from "../components/DetectionResults";
-import CargoDetectionResults from "../components/CargoDetectionResults";
-import {
-  MODEL_LABEL,
-  MODEL1,
-  MODEL2,
-  model1Detections,
-  model2Detections,
-} from "../utils/detections";
-import RiskScore from "../components/RiskScore";
-import AnalysisMetrics from "../components/AnalysisMetrics";
-import InvoiceComparison from "../components/InvoiceComparison";
-import DecisionPanel from "../components/DecisionPanel";
-import VerdictBanner from "../components/VerdictBanner";
-import RiskExplanation from "../components/RiskExplanation";
-import SsimComparison from "../components/SsimComparison";
+import ScanAnalysisView from "../components/ScanAnalysisView";
+import LoadingSpinner from "../components/LoadingSpinner";
 
-const TABS = [
-  { id: "detections", label: "Detections" },
-  { id: "risk", label: "Risk & explanation" },
-  { id: "ssim", label: "SSIM comparison" },
-  { id: "documents", label: "Invoice" },
-];
+const STAGE_BASELINE = "BASELINE_INSPECTION";
+const STAGE_DESTINATION = "DESTINATION_INSPECTION";
 
-// What the page shows while each backend step runs.
-const STAGE_TEXT = {
-  invoice: "Step 1 of 2: reading the invoice with OCR and Gemini. This usually takes 30 to 45 seconds...",
-  scan: "Step 2 of 2: running both YOLO models (prohibited objects and general cargo), the risk engine and the SSIM comparison...",
+const BUSY_TEXT = {
+  invoice: "Reading the invoice with OCR and Gemini. This usually takes 30 to 45 seconds…",
+  [STAGE_BASELINE]: "Origin X-ray: running Model 1 (prohibited objects), Model 2 (general cargo), the risk engine and invoice matching…",
+  [STAGE_DESTINATION]: "Destination X-ray: running both models, the risk engine, invoice matching and the SSIM comparison with the origin X-ray…",
 };
 
-function FileUpload({
-  title,
-  description,
-  icon: Icon,
-  file,
-  onChange,
-  accept,
-  required = false,
-}) {
+function Step({ n, title, status, children, aside }) {
+  const icon = status === "done"
+    ? <CheckCircle2 size={22} className="text-emerald-400" />
+    : status === "locked"
+      ? <Lock size={20} className="text-slate-600" />
+      : <Circle size={22} className="text-cyan-300" />;
   return (
-    <div className="rounded-xl border border-dashed border-slate-600 bg-slate-900/60 p-4">
-      <div className="mb-3 flex items-center gap-3">
-        <div className="rounded-lg bg-cyan-400/10 p-2 text-cyan-300">
-          <Icon size={19} />
-        </div>
-
+    <Card className={status === "locked" ? "opacity-60" : ""}>
+      <div className="flex items-start gap-3">
+        <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-slate-100">
-            {title}
-          </p>
-
-          <p className="text-xs text-slate-400">
-            {description}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-bold text-slate-100">{n}. {title}</h2>
+            {aside}
+          </div>
+          <div className="mt-3">{children}</div>
         </div>
-
-        <span
-          className={`rounded-full border px-2 py-1 text-[10px] font-semibold ${
-            required
-              ? "border-cyan-500/30 bg-cyan-500/10 text-cyan-300"
-              : "border-slate-600 text-slate-400"
-          }`}
-        >
-          {required ? "REQUIRED" : "OPTIONAL"}
-        </span>
       </div>
+    </Card>
+  );
+}
 
-      {file ? (
-        <div className="flex items-center gap-2 rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3">
-          <CheckCircle2 size={17} className="shrink-0 text-emerald-400" />
+function Busy({ what, startedAt }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <div role="status" className="flex items-start gap-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-4 text-sm text-cyan-100">
+      <Loader2 size={18} className="mt-0.5 shrink-0 animate-spin" />
+      <span>{BUSY_TEXT[what]} <span className="text-cyan-300/70">({Math.floor((Date.now() - startedAt) / 1000)} s)</span></span>
+    </div>
+  );
+}
 
-          <span className="min-w-0 flex-1 truncate text-sm text-slate-200">
-            {file.name}
-          </span>
-
-          <button
-            type="button"
-            onClick={() => onChange(null)}
-            className="rounded-md p-1 text-slate-400 hover:bg-slate-700 hover:text-white"
-            aria-label={`Remove ${title}`}
-          >
-            <X size={16} />
-          </button>
+function InvoiceSummary({ invoice }) {
+  const items = invoice?.items || [];
+  return (
+    <div className="space-y-2 text-sm">
+      <p className="text-slate-300">
+        Invoice <strong>{invoice.invoice_number || "without number"}</strong>
+        {invoice.invoice_date ? ` · ${invoice.invoice_date}` : ""} · {items.length} declared item{items.length === 1 ? "" : "s"}
+        <span className="text-slate-500"> · {invoice.source === "ocr" ? "read by OCR + Gemini" : "entered manually"}</span>
+      </p>
+      {items.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-slate-700">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-950/70 text-xs uppercase text-slate-400">
+              <tr><th className="px-3 py-2">Declared item</th><th className="px-3 py-2">Quantity</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800">
+              {items.map((it, i) => (
+                <tr key={i}>
+                  <td className="px-3 py-2 text-slate-200">{it.item_name || it.name || it.description || "—"}</td>
+                  <td className="px-3 py-2 text-slate-300">{it.quantity ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      ) : (
-        <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-700 bg-slate-950/50 px-3 py-3 text-sm text-slate-300 transition hover:border-cyan-500/60 hover:text-cyan-300">
-          <ImagePlus size={16} />
-          Choose file
-
-          <input
-            type="file"
-            accept={accept}
-            required={required}
-            className="hidden"
-            onChange={(event) => {
-              const selected = event.target.files?.[0] ?? null;
-              onChange(selected);
-              event.target.value = "";
-            }}
-          />
-        </label>
       )}
     </div>
   );
 }
 
+function ScanDone({ section, label }) {
+  const s = section.scan;
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-700 bg-slate-950/50 p-3 text-sm">
+      <VerdictBadge verdict={section.scan_verdict} />
+      <span className="text-slate-300">{label} analysed {formatDateTime(s.uploaded_at)}</span>
+      <span className="text-slate-500">
+        {section.detections.filter((d) => d.is_prohibited).length} prohibited · {section.detections.length} Model 1 detections
+      </span>
+    </div>
+  );
+}
+
 function Analyze() {
-  const location = useLocation();
-  const navigate = useNavigate();
   const toast = useToast();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const containerId = params.get("container") || "";
 
-  const passed = location.state ?? {};
-
+  const [containers, setContainers] = useState(null);
+  const [listError, setListError] = useState("");
+  const [report, setReport] = useState(null);
+  const [reportError, setReportError] = useState("");
   const [shipments, setShipments] = useState([]);
-  const [shipmentsLoading, setShipmentsLoading] = useState(true);
-  const [shipmentsError, setShipmentsError] = useState(null);
-  const [shipmentId, setShipmentId] = useState(passed.shipmentId ?? "");
-  const [creating, setCreating] = useState(false);
+  const [modal, setModal] = useState(null); // "create" | "assign"
+  const [assignId, setAssignId] = useState("");
 
-  // Required primary X-ray
-  const [file, setFile] = useState(passed.xrayFile ?? null);
-
-  const [previewUrl, setPreviewUrl] = useState(() =>
-    passed.xrayFile ? URL.createObjectURL(passed.xrayFile) : null
-  );
-
-  // Required invoice and optional reference X-ray
-  const [invoiceFile, setInvoiceFile] = useState(
-    passed.invoiceFile ?? null
-  );
-
-  const [refXrayFile, setRefXrayFile] = useState(
-    passed.refXrayFile ?? null
-  );
-
-  const [analyzing, setAnalyzing] = useState(false);
-  const [stage, setStage] = useState(null); // "invoice" | "scan" | null
-  const [analysis, setAnalysis] = useState(null);
+  const [invoiceFile, setInvoiceFile] = useState(null);
   const [invoiceUpload, setInvoiceUpload] = useState(null);
-  const [invoiceError, setInvoiceError] = useState(null);
-  const [analysisPreview, setAnalysisPreview] = useState(null);
-  const [error, setError] = useState(null);
+  const [invoiceError, setInvoiceError] = useState("");
+  const [skipInvoice, setSkipInvoice] = useState(false);
+  const [files, setFiles] = useState({});      // stage -> File
+  const [previews, setPreviews] = useState({}); // stage -> object URL
+  const [results, setResults] = useState({});   // stage -> AnalysisResult (this session)
+  const [busy, setBusy] = useState(null);       // { what, startedAt }
+  const busyRef = useRef(false);                // blocks double submits
 
-  const [tab, setTab] = useState("detections");
-  const [selectedDetection, setSelectedDetection] = useState(null);
+  const container = (containers || []).find((c) => c.id === containerId) || null;
+  const live = container?.live || null;
+  const shipmentId = live?.active_shipment?.id || null;
 
-  // Which model's boxes are drawn on the image.
-  const [showModel1, setShowModel1] = useState(true);
-  const [showModel2, setShowModel2] = useState(true);
-
-  // Fetch shipments
-  useEffect(() => {
-    let cancelled = false;
-
-    listShipments()
-      .then((data) => {
-        if (!cancelled) setShipments(toList(data));
-      })
-      .catch((err) => {
-        if (!cancelled) setShipmentsError(err.message);
-      })
-      .finally(() => {
-        if (!cancelled) setShipmentsLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
+  const loadContainers = useCallback(async () => {
+    try {
+      const data = await listContainersWithStatus();
+      setContainers(toList(data));
+      setListError("");
+    } catch (err) {
+      setListError(err.message);
+    }
   }, []);
 
-  // Clean up image preview URLs
-  useEffect(() => {
-    return () => {
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-
-      if (analysisPreview && analysisPreview !== previewUrl) {
-        URL.revokeObjectURL(analysisPreview);
-      }
-    };
+  const loadReport = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      setReport(await getInspectionReport(id));
+      setReportError("");
+    } catch (err) {
+      setReportError(err.message);
+    }
   }, []);
 
-  const handleSelectFile = (selectedFile) => {
-    if (!selectedFile) return;
+  useEffect(() => {
+    Promise.resolve().then(loadContainers);
+    listShipments().then((d) => setShipments(toList(d))).catch(() => setShipments([]));
+  }, [loadContainers]);
 
-    if (previewUrl && previewUrl !== analysisPreview) {
-      URL.revokeObjectURL(previewUrl);
-    }
+  useEffect(() => {
+    if (shipmentId) Promise.resolve().then(() => loadReport(shipmentId));
+  }, [shipmentId, loadReport]);
 
-    setFile(selectedFile);
-    setPreviewUrl(URL.createObjectURL(selectedFile));
-    setAnalysis(null);
-    setAnalysisPreview(null);
-    setError(null);
-  };
+  // Free object URLs when leaving the page
+  const previewsRef = useRef(previews);
+  useEffect(() => {
+    previewsRef.current = previews;
+  }, [previews]);
+  useEffect(() => () => Object.values(previewsRef.current).forEach((u) => URL.revokeObjectURL(u)), []);
 
-  const handleRemoveFile = () => {
-    if (previewUrl && previewUrl !== analysisPreview) {
-      URL.revokeObjectURL(previewUrl);
-    }
-
-    setFile(null);
-    setPreviewUrl(null);
-    setAnalysis(null);
-    setAnalysisPreview(null);
-  };
-
-  const selectedShipment = useMemo(
-    () => shipments.find((shipment) => shipment.id === shipmentId) || null,
-    [shipments, shipmentId]
-  );
-
-  // All three conditions must be satisfied except reference X-ray.
-  const canAnalyze = Boolean(
-    shipmentId && file && invoiceFile && !analyzing
-  );
-
-  const runAnalysis = async () => {
-    if (!shipmentId || !file || !invoiceFile) {
-      setError(
-        "Please select a shipment, upload the primary X-ray image and upload the invoice."
-      );
-      return;
-    }
-
-    setError(null);
-    setAnalyzing(true);
+  const selectContainer = (id) => {
+    setReport(null);
+    setResults({});
     setInvoiceUpload(null);
-    setInvoiceError(null);
+    setInvoiceError("");
+    setParams(id ? { container: id } : {});
+  };
 
-    // Step 1: invoice OCR + Gemini. It must run before the scan so the
-    // scan's invoice comparison uses this invoice. A failure here (e.g.
-    // Gemini busy) does not stop the X-ray analysis.
-    let invoiceFailed = null;
+  const run = async (what, task) => {
+    if (busyRef.current) return; // duplicate click while a request runs
+    busyRef.current = true;
+    setBusy({ what, startedAt: Date.now() });
     try {
-      setStage("invoice");
-      const inv = await uploadInvoice(shipmentId, invoiceFile);
-      setInvoiceUpload(inv);
-    } catch (err) {
-      invoiceFailed = err.message || "Invoice processing failed.";
-      setInvoiceError(invoiceFailed);
-      toast.error(invoiceFailed, "Invoice not read");
-    }
-
-    // Step 2: YOLO + risk engine + SSIM (+ invoice comparison).
-    try {
-      setStage("scan");
-      const result = await uploadScan(shipmentId, file, refXrayFile);
-
-      setAnalysis(result);
-      setAnalysisPreview(previewUrl);
-      setSelectedDetection(null);
-      setTab("detections");
-
-      toast.success(
-        invoiceFailed
-          ? "X-ray analysed. The invoice could not be read; see the Invoice tab."
-          : "X-ray and invoice analysed",
-        "Scan processed"
-      );
-    } catch (err) {
-      setError(err.message || "Unable to analyze this image.");
-
-      toast.error(
-        err.message || "Analysis failed",
-        "Upload failed"
-      );
+      await task();
     } finally {
-      setAnalyzing(false);
-      setStage(null);
+      busyRef.current = false;
+      setBusy(null);
     }
   };
 
-  const startNew = () => {
-    if (previewUrl && previewUrl !== analysisPreview) {
-      URL.revokeObjectURL(previewUrl);
-    }
+  const linkShipment = (id, label) =>
+    run("assign", async () => {
+      try {
+        await assignShipmentToContainer(containerId, id);
+        toast.success(`${label} assigned to ${container.container_number}`);
+        setModal(null);
+        await loadContainers();
+      } catch (err) {
+        toast.error(err.message, "Assignment failed");
+      }
+    });
 
-    setAnalysis(null);
-    setAnalysisPreview(null);
-    setFile(null);
-    setPreviewUrl(null);
-    setInvoiceFile(null);
-    setRefXrayFile(null);
-    setInvoiceUpload(null);
-    setInvoiceError(null);
-    setError(null);
-    setSelectedDetection(null);
-    setTab("detections");
+  const submitInvoice = () =>
+    run("invoice", async () => {
+      setInvoiceError("");
+      try {
+        const res = await uploadInvoice(shipmentId, invoiceFile);
+        setInvoiceUpload(res);
+        setInvoiceFile(null);
+        toast.success("Invoice read and saved for this inspection");
+        await loadReport(shipmentId);
+      } catch (err) {
+        setInvoiceError(err.message || "Invoice processing failed.");
+      }
+    });
 
-    navigate("/analyze", {
-      replace: true,
-      state: null,
+  const submitScan = (stage) =>
+    run(stage, async () => {
+      try {
+        const result = await uploadScan(shipmentId, files[stage], null, {
+          inspectionStage: stage,
+          containerId,
+        });
+        setResults((r) => ({ ...r, [stage]: result }));
+        toast.success(stage === STAGE_BASELINE ? "Origin X-ray analysed" : "Destination X-ray analysed");
+        await loadReport(shipmentId);
+        await loadContainers();
+      } catch (err) {
+        toast.error(err.message || "Analysis failed", "X-ray not analysed");
+      }
+    });
+
+  const pickFile = (stage) => (file) => {
+    setFiles((f) => ({ ...f, [stage]: file }));
+    setPreviews((p) => {
+      if (p[stage]) URL.revokeObjectURL(p[stage]);
+      return { ...p, [stage]: file ? URL.createObjectURL(file) : undefined };
     });
   };
 
-  const risk = analysis?.risk_assessment;
+  if (containers === null && !listError) return <LoadingSpinner label="Loading containers..." />;
+  if (containers === null) {
+    return (
+      <div className="space-y-5">
+        <PageHeader icon={ScanSearch} title="Analyze X-ray" subtitle="Guided cargo inspection" />
+        <ErrorState title="Unable to load containers" message={listError} onRetry={loadContainers} />
+      </div>
+    );
+  }
 
-  // Both models' results, tagged with the model that produced them.
-  const model1 = useMemo(() => model1Detections(analysis), [analysis]);
-  const model2 = useMemo(() => model2Detections(analysis), [analysis]);
-  const visibleBoxes = [
-    ...(showModel1 ? model1 : []),
-    ...(showModel2 ? model2 : []),
-  ];
+  const reportReady = report && report.shipment?.id === shipmentId;
+  const invoice = reportReady ? report.invoice : null;
+  const baseline = reportReady ? report.baseline : null;
+  const destination = reportReady ? report.destination : null;
+  const invoiceDone = Boolean(invoice) || skipInvoice;
+  const deviceMeta = DEVICE_STATUS_META[live?.device_status] || DEVICE_STATUS_META.NO_DEVICE;
+  const unassigned = shipments.filter((s) => !(containers || []).some((c) => c.live?.active_shipment?.id === s.id));
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6">
-
+    <div className="mx-auto max-w-6xl space-y-5">
       <PageHeader
         icon={ScanSearch}
-        title="Cargo X-ray Analysis"
-        subtitle="Inspect cargo images, review detected objects and assess shipment risk."
-        actions={
-          analysis && (
-            <Button
-              variant="secondary"
-              icon={RotateCcw}
-              onClick={startNew}
-            >
-              New analysis
-            </Button>
-          )
-        }
+        title="Analyze X-ray"
+        subtitle="Guided inspection: container → invoice → origin X-ray → transport → destination X-ray → combined result."
       />
 
-      {!analysis && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+      {busy && busy.what !== "assign" && <Busy what={busy.what} startedAt={busy.startedAt} />}
 
-          {/* SHIPMENT DETAILS */}
-          <Card className="lg:col-span-2">
-            <SectionHeader
-              icon={PackageSearch}
-              title="1. Shipment details"
-              subtitle="Select the shipment associated with this cargo scan."
-            />
-
-            <Field
-              label="Select shipment"
-              required
-              htmlFor="shipment-select"
-            >
-              <select
-                id="shipment-select"
-                value={shipmentId}
-                onChange={(event) => setShipmentId(event.target.value)}
-                disabled={shipmentsLoading || analyzing}
-                className={inputClass}
-              >
-                <option value="">
-                  {shipmentsLoading
-                    ? "Loading shipments..."
-                    : "Choose a shipment"}
-                </option>
-
-                {shipments.map((shipment) => (
-                  <option key={shipment.id} value={shipment.id}>
-                    {shipment.shipment_ref}
-                    {shipment.declared_category
-                      ? ` · ${shipment.declared_category}`
-                      : ""}
+      {/* 1. CONTAINER */}
+      <Step n={1} title="Container" status={container ? "done" : "current"}>
+        {containers.length === 0 ? (
+          <EmptyState icon={ContainerIcon} title="No containers registered" description="Register the received container on the Containers page first." />
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            <Field label="Container received" htmlFor="container">
+              <select id="container" className={inputClass} value={containerId} disabled={Boolean(busy)} onChange={(e) => selectContainer(e.target.value)}>
+                <option value="">Select a container…</option>
+                {containers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.container_number}{c.live?.active_shipment ? ` — ${c.live.active_shipment.shipment_ref}` : ""}
                   </option>
                 ))}
               </select>
             </Field>
-
-            {shipmentsError && (
-              <p className="mt-2 text-sm text-red-400">
-                {shipmentsError}
-              </p>
-            )}
-
-            <Button
-              variant="secondary"
-              icon={Plus}
-              onClick={() => setCreating(true)}
-              className="mt-3"
-              disabled={analyzing}
-            >
-              Register new shipment
-            </Button>
-
-            {selectedShipment && (
-              <motion.dl
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="mt-5 space-y-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4 text-sm"
-              >
-                <div className="flex items-center gap-2 border-b border-slate-800 pb-3">
-                  <Ship size={17} className="text-cyan-300" />
-
-                  <span className="font-semibold text-slate-100">
-                    Shipment information
+            {container && (
+              <div className="rounded-xl border border-slate-700 bg-slate-950/50 p-3 text-sm">
+                <p className="flex flex-wrap items-center gap-2 text-slate-300">
+                  <Radio size={15} className={deviceMeta.icon} /> Device <Badge tone={deviceMeta.tone}>{deviceMeta.label}</Badge>
+                  <span className="text-slate-500">
+                    {live?.last_reading_at ? `last reading ${timeAgo(live.last_reading_at)}` : "no readings yet"}
                   </span>
-                </div>
-
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-400">Category</dt>
-
-                  <dd className="font-medium capitalize text-slate-200">
-                    {selectedShipment.declared_category || "—"}
-                  </dd>
-                </div>
-
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-400">Route</dt>
-
-                  <dd className="text-right font-medium text-slate-200">
-                    {selectedShipment.origin_country || "—"} →{" "}
-                    {selectedShipment.destination_country || "—"}
-                  </dd>
-                </div>
-
-                <div className="flex justify-between gap-3">
-                  <dt className="text-slate-400">Weight</dt>
-
-                  <dd className="font-medium text-slate-200">
-                    {selectedShipment.declared_weight_kg != null
-                      ? `${selectedShipment.declared_weight_kg} kg`
-                      : "Not declared"}
-                  </dd>
-                </div>
-
-                <div>
-                  <dt className="text-slate-400">
-                    Declared contents
-                  </dt>
-
-                  <dd className="mt-1 text-slate-200">
-                    {selectedShipment.declared_contents || "Not declared"}
-                  </dd>
-                </div>
-              </motion.dl>
+                </p>
+                <Link to={`/containers/${container.id}`} className="mt-2 inline-block text-cyan-300 hover:underline">Open Smart Container →</Link>
+              </div>
             )}
-          </Card>
-
-          {/* UPLOAD AND ANALYSIS */}
-          <div className="space-y-6 lg:col-span-3">
-
-            {/* PRIMARY X-RAY */}
-            <Card>
-              <SectionHeader
-                icon={ScanSearch}
-                title="2. Primary X-ray image"
-                subtitle="Upload the cargo X-ray image. This file is required."
-              />
-
-              <XrayUploader
-                file={file}
-                previewUrl={previewUrl}
-                onSelect={handleSelectFile}
-                onRemove={handleRemoveFile}
-                disabled={analyzing}
-              />
-
-              {error && (
-                <div className="mt-4">
-                  <InlineAlert>{error}</InlineAlert>
-                </div>
-              )}
-
-              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
-                <Button
-                  onClick={runAnalysis}
-                  disabled={!canAnalyze}
-                  loading={analyzing}
-                  icon={ScanSearch}
-                  className="sm:min-w-52"
-                >
-                  {analyzing ? "Analyzing..." : "Upload & Analyze"}
-                </Button>
-
-                {!shipmentId && (
-                  <p className="text-xs text-slate-400">
-                    Select a shipment first.
-                  </p>
-                )}
-
-                {shipmentId && !file && (
-                  <p className="text-xs text-slate-400">
-                    Add the primary X-ray image to continue.
-                  </p>
-                )}
-
-                {shipmentId && file && !invoiceFile && (
-                  <p className="text-xs text-amber-300">
-                    Upload the invoice to continue.
-                  </p>
-                )}
-              </div>
-
-              {analyzing && (
-                <div
-                  className="mt-4 flex items-center gap-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 px-4 py-3 text-sm text-slate-300"
-                  role="status"
-                >
-                  <Loader2
-                    size={17}
-                    className="animate-spin text-cyan-300"
-                  />
-
-                  {STAGE_TEXT[stage] || "Working..."}
-                </div>
-              )}
-            </Card>
-
-            {/* SUPPORTING DOCUMENTS */}
-            <Card>
-              <SectionHeader
-                icon={FileText}
-                title="3. Supporting documents"
-                subtitle="Invoice is required. Reference X-ray is optional."
-              />
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-
-                <FileUpload
-                  title="Commercial invoice"
-                  description="Required invoice document for cargo verification."
-                  icon={FileText}
-                  file={invoiceFile}
-                  onChange={setInvoiceFile}
-                  accept={INVOICE_ACCEPT}
-                  required
-                />
-
-                <FileUpload
-                  title="Reference X-ray"
-                  description="Expected or previously scanned cargo image."
-                  icon={ImagePlus}
-                  file={refXrayFile}
-                  onChange={setRefXrayFile}
-                  accept="image/*"
-                />
-
-              </div>
-
-              <p className="mt-3 text-xs text-slate-400">
-                The invoice is read with OCR and Gemini and compared with the
-                detections from both YOLO models. The reference X-ray is used for the SSIM
-                comparison. Without one, the shipment's earlier scan is used
-                if it has one.
-              </p>
-            </Card>
           </div>
-        </div>
-      )}
-
-      {/* ANALYSIS RESULTS */}
-      <AnimatePresence>
-        {analysis && (
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="space-y-6"
-          >
-            <VerdictBanner
-              verdict={analysis.verdict}
-              reason={analysis.verdict_reason}
-              risk={risk}
-            />
-
-            <AnalysisMetrics analysis={analysis} />
-
-            <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
-
-              {/* X-RAY PREVIEW */}
-              <Card className="xl:col-span-3" padded={false}>
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-700 px-5 py-4">
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-100">
-                      Inspection image
-                    </h2>
-
-                    <p className="text-sm text-slate-400">
-                      Shipment{" "}
-                      <strong>
-                        {analysis.shipment.shipment_ref}
-                      </strong>{" "}
-                      · Select a detection to inspect it.
-                    </p>
-                  </div>
-
-                  <div
-                    className="flex flex-wrap gap-2"
-                    role="group"
-                    aria-label="Show boxes from"
-                  >
-                    {[
-                      [MODEL1, showModel1, setShowModel1, model1.length, "cyan"],
-                      [MODEL2, showModel2, setShowModel2, model2.length, "amber"],
-                    ].map(([id, on, set, count, color]) => (
-                      <button
-                        key={id}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => set(!on)}
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                          on
-                            ? color === "cyan"
-                              ? "border-cyan-400/50 bg-cyan-400/10 text-cyan-300"
-                              : "border-amber-400/50 bg-amber-400/10 text-amber-300"
-                            : "border-slate-600 text-slate-500 hover:text-slate-300"
-                        }`}
-                      >
-                        {id === MODEL1 ? "Model 1" : "Model 2"} ({count})
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="p-4">
-                  {analysisPreview || storageUrl(analysis.scan?.image_path) ? (
-                    <XrayPreview
-                      src={analysisPreview || storageUrl(analysis.scan?.image_path)}
-                      detections={visibleBoxes}
-                      selectedId={selectedDetection}
-                      onSelect={setSelectedDetection}
-                    />
-                  ) : (
-                    <p className="text-sm text-slate-400">
-                      Image preview unavailable.
-                    </p>
-                  )}
-
-                  <p className="mt-3 text-xs text-slate-500">
-                    Boxes are the real detections returned by the backend:
-                    solid cyan/red for Model 1 (prohibited objects), dashed
-                    amber for Model 2 (general cargo).
-                  </p>
-                </div>
-              </Card>
-
-              {/* RESULT TABS */}
-              <Card className="xl:col-span-2" padded={false}>
-                <div
-                  role="tablist"
-                  aria-label="Analysis sections"
-                  className="flex overflow-x-auto border-b border-slate-700 px-2"
-                >
-                  {TABS.map((item) => (
-                    <button
-                      key={item.id}
-                      role="tab"
-                      aria-selected={tab === item.id}
-                      onClick={() => setTab(item.id)}
-                      className={`relative whitespace-nowrap px-4 py-3.5 text-sm font-semibold transition ${
-                        tab === item.id
-                          ? "text-cyan-300"
-                          : "text-slate-400 hover:text-white"
-                      }`}
-                    >
-                      {item.label}
-
-                      {tab === item.id && (
-                        <motion.span
-                          layoutId="analysis-tab"
-                          className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-cyan-400"
-                        />
-                      )}
-                    </button>
-                  ))}
-                </div>
-
-                <div role="tabpanel" className="p-5">
-
-                  {tab === "detections" && (
-                    <div className="space-y-6">
-                      <section>
-                        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
-                          <ShieldAlert size={16} className="text-red-400" />
-                          {MODEL_LABEL[MODEL1]}
-                          <span className="text-xs font-normal text-slate-400">
-                            ({model1.length})
-                          </span>
-                        </h3>
-                        <p className="mb-3 text-xs text-slate-500">
-                          OPIXray YOLOv8. Drives the risk score and the verdict.
-                        </p>
-                        <DetectionResults
-                          detections={model1}
-                          selectedId={selectedDetection}
-                          onSelect={setSelectedDetection}
-                          emptyText="No prohibited objects were found in this scan."
-                        />
-                      </section>
-
-                      <section>
-                        <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold text-slate-100">
-                          <Boxes size={16} className="text-amber-300" />
-                          {MODEL_LABEL[MODEL2]}
-                          <span className="text-xs font-normal text-slate-400">
-                            ({model2.length})
-                          </span>
-                        </h3>
-                        <p className="mb-3 text-xs text-slate-500">
-                          {analysis.cargo_detections?.model_name || "Model 2"}.
-                          Used for invoice matching only; it does not change
-                          the risk score or the verdict.
-                        </p>
-                        <CargoDetectionResults
-                          run={analysis.cargo_detections}
-                          detections={model2}
-                          selectedId={selectedDetection}
-                          onSelect={setSelectedDetection}
-                        />
-                      </section>
-                    </div>
-                  )}
-
-                  {tab === "risk" && !risk && (
-                    <p className="text-sm text-slate-400">
-                      No risk assessment was returned for this scan.
-                    </p>
-                  )}
-
-                  {tab === "risk" && risk && (
-                    <div className="space-y-5">
-                      <RiskScore
-                        level={risk.risk_level}
-                        score={risk.risk_score}
-                      />
-
-                      <RiskExplanation explanation={analysis.explanation} />
-
-                      <div>
-                        <h3 className="mb-2 text-sm font-semibold text-slate-100">
-                          Risk reasons
-                        </h3>
-
-                        <ul className="space-y-2">
-                          {(risk.reasons || []).map((reason, index) => (
-                            <li
-                              key={index}
-                              className="flex items-start gap-2 text-sm text-slate-300"
-                            >
-                              <AlertTriangle
-                                size={14}
-                                className="mt-0.5 shrink-0 text-amber-400"
-                              />
-                              {reason}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-
-                      {(risk.inconsistencies || []).length > 0 && (
-                        <div>
-                          <h3 className="mb-2 text-sm font-semibold text-slate-100">
-                            Inconsistencies
-                          </h3>
-
-                          <ul className="space-y-2">
-                            {risk.inconsistencies.map((item, index) => (
-                              <li
-                                key={index}
-                                className="flex items-start gap-2 text-sm text-amber-200"
-                              >
-                                <AlertTriangle
-                                  size={14}
-                                  className="mt-0.5 shrink-0 text-amber-400"
-                                />
-                                {item}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {tab === "ssim" && (
-                    <SsimComparison comparison={analysis.ssim_comparison} />
-                  )}
-
-                  {tab === "documents" && (
-                    <InvoiceComparison
-                      shipment={analysis.shipment}
-                      invoiceUpload={invoiceUpload}
-                      invoiceError={invoiceError}
-                      invoiceFileName={invoiceFile?.name}
-                      comparison={analysis.invoice_comparison}
-                      inconsistencies={risk?.inconsistencies || []}
-                    />
-                  )}
-                </div>
-              </Card>
-            </div>
-
-            {/* OFFICER DECISION */}
-            <Card>
-              <SectionHeader
-                icon={ScanSearch}
-                title="Officer decision"
-                subtitle="AI provides evidence; the officer makes the final call."
-              />
-
-              <DecisionPanel shipmentId={analysis.shipment.id} />
-            </Card>
-          </motion.div>
         )}
-      </AnimatePresence>
+      </Step>
 
-      {/* NEW SHIPMENT MODAL */}
-      <Modal
-        open={creating}
-        onClose={() => setCreating(false)}
-        title="Register new shipment"
-        subtitle="It will be selected for this analysis."
-        size="max-w-2xl"
+      {/* 2. INSPECTION CASE */}
+      <Step n={2} title="Inspection case (shipment)" status={!container ? "locked" : shipmentId ? "done" : "current"}>
+        {!container ? (
+          <p className="text-sm text-slate-400">Select a container first.</p>
+        ) : shipmentId ? (
+          <p className="text-sm text-slate-300">
+            <PackageSearch size={15} className="mr-1 inline text-cyan-300" />
+            Active shipment <strong>{live.active_shipment.shipment_ref}</strong>, found automatically from the
+            container assignment ({formatDateTime(live.active_shipment.assigned_at)}).
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <InlineAlert tone="warning">
+              {container.container_number} has no active shipment. Readings and scans can only be linked once a shipment is assigned.
+            </InlineAlert>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => setModal("create")}>Register new shipment</Button>
+              <Button variant="secondary" disabled={unassigned.length === 0} onClick={() => setModal("assign")}>Assign existing shipment</Button>
+            </div>
+          </div>
+        )}
+      </Step>
+
+      {reportError && shipmentId && <ErrorState title="Unable to load the inspection" message={reportError} onRetry={() => loadReport(shipmentId)} />}
+
+      {/* 3. INVOICE */}
+      <Step
+        n={3}
+        title="Invoice"
+        status={!reportReady ? "locked" : invoice ? "done" : "current"}
+        aside={invoice && <Badge tone="green">Saved · reused for every scan</Badge>}
       >
-        <ShipmentForm
-          onCancel={() => setCreating(false)}
-          onCreated={(created) => {
-            setShipments((previous) => [created, ...previous]);
-            setShipmentId(created.id);
-            setCreating(false);
+        {!reportReady ? (
+          <p className="text-sm text-slate-400">Available once the inspection case is known.</p>
+        ) : (
+          <div className="space-y-3">
+            {invoice && <InvoiceSummary invoice={invoice} />}
+            {invoiceUpload?.item_warnings?.length > 0 && (
+              <InlineAlert tone="warning">Some invoice lines were not saved: {invoiceUpload.item_warnings.join("; ")}</InlineAlert>
+            )}
+            {invoiceError && <InlineAlert tone="error">Invoice not read: {invoiceError}</InlineAlert>}
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label={invoice ? "Replace invoice (optional)" : "Invoice file (PDF or image)"} htmlFor="inv">
+                <input id="inv" type="file" accept={INVOICE_ACCEPT} disabled={Boolean(busy)} className="block text-sm text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-700 file:px-3 file:py-2 file:text-slate-100"
+                  onChange={(e) => setInvoiceFile(e.target.files?.[0] || null)} />
+              </Field>
+              <Button icon={FileText} disabled={!invoiceFile || Boolean(busy)} loading={busy?.what === "invoice"} onClick={submitInvoice}>
+                {invoice ? "Replace invoice" : "Read invoice"}
+              </Button>
+            </div>
+            {!invoice && (
+              <label className="flex items-center gap-2 text-xs text-slate-400">
+                <input type="checkbox" checked={skipInvoice} onChange={(e) => setSkipInvoice(e.target.checked)} />
+                Continue without an invoice (invoice matching is skipped and the assessment reports it as missing evidence)
+              </label>
+            )}
+          </div>
+        )}
+      </Step>
 
-            toast.success(
-              `Shipment ${created.shipment_ref} registered`,
-              "Shipment created"
-            );
+      {/* 4. ORIGIN X-RAY */}
+      <Step n={4} title="Origin (reference) X-ray" status={!reportReady || !invoiceDone ? "locked" : baseline ? "done" : "current"}>
+        {!reportReady || !invoiceDone ? (
+          <p className="text-sm text-slate-400">Upload the invoice first (or choose to continue without it).</p>
+        ) : (
+          <div className="space-y-4">
+            {baseline && <ScanDone section={baseline} label="Origin X-ray" />}
+            {results[STAGE_BASELINE] && (
+              <ScanAnalysisView analysis={results[STAGE_BASELINE]} previewUrl={previews[STAGE_BASELINE]} title="Origin X-ray" />
+            )}
+            {!baseline && (
+              <>
+                <XrayUploader file={files[STAGE_BASELINE] || null} previewUrl={previews[STAGE_BASELINE]} onSelect={pickFile(STAGE_BASELINE)} onRemove={() => pickFile(STAGE_BASELINE)(null)} disabled={Boolean(busy)} />
+                <Button icon={ScanSearch} disabled={!files[STAGE_BASELINE] || Boolean(busy)} loading={busy?.what === STAGE_BASELINE} onClick={() => submitScan(STAGE_BASELINE)}>
+                  Analyse origin X-ray
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </Step>
+
+      {/* 5. TRANSPORT */}
+      <Step n={5} title="Transport monitoring" status={!baseline ? "locked" : destination ? "done" : "current"}>
+        {!baseline ? (
+          <p className="text-sm text-slate-400">Starts after the origin X-ray.</p>
+        ) : (
+          <div className="space-y-2 text-sm text-slate-300">
+            <p>
+              {report.sensors.reading_count} sensor reading{report.sensors.reading_count === 1 ? "" : "s"} recorded
+              {destination ? " between the two X-rays" : " since the origin X-ray"};{" "}
+              {report.sensors.events.filter((e) => e.in_transit_window).length} container event(s) in that period.
+            </p>
+            {report.sensors.reading_count === 0 && (
+              <p className="text-xs text-slate-500">No readings yet. Missing sensor data is reported as missing evidence, not as suspicious activity.</p>
+            )}
+            <Link to={`/containers/${containerId}`} className="text-cyan-300 hover:underline">View live sensor data →</Link>
+          </div>
+        )}
+      </Step>
+
+      {/* 6. DESTINATION X-RAY */}
+      <Step n={6} title="Destination (final) X-ray" status={!baseline ? "locked" : destination ? "done" : "current"}>
+        {!baseline ? (
+          <p className="text-sm text-slate-400">Available after the origin X-ray, when the container arrives.</p>
+        ) : (
+          <div className="space-y-4">
+            {destination && <ScanDone section={destination} label="Destination X-ray" />}
+            {results[STAGE_DESTINATION] && (
+              <ScanAnalysisView analysis={results[STAGE_DESTINATION]} previewUrl={previews[STAGE_DESTINATION]} title="Destination X-ray" />
+            )}
+            {!destination && (
+              <>
+                <p className="text-xs text-slate-500">Compared automatically with the origin X-ray (object differences and SSIM).</p>
+                <XrayUploader file={files[STAGE_DESTINATION] || null} previewUrl={previews[STAGE_DESTINATION]} onSelect={pickFile(STAGE_DESTINATION)} onRemove={() => pickFile(STAGE_DESTINATION)(null)} disabled={Boolean(busy)} />
+                <Button icon={ScanSearch} disabled={!files[STAGE_DESTINATION] || Boolean(busy)} loading={busy?.what === STAGE_DESTINATION} onClick={() => submitScan(STAGE_DESTINATION)}>
+                  Analyse destination X-ray
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+      </Step>
+
+      {/* 7. RESULT */}
+      <Step n={7} title="Combined result" status={!destination ? "locked" : "current"}>
+        {!destination ? (
+          <p className="text-sm text-slate-400">Produced after the destination X-ray from all the evidence.</p>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-slate-300">
+              <ShieldCheck size={18} className="text-cyan-300" />
+              Combined assessment: <VerdictBadge verdict={report.assessment.verdict} />
+              <span className="text-slate-500">{humanize(report.assessment.suggested_action || "")}</span>
+            </div>
+            <Button onClick={() => navigate(`/inspections/${shipmentId}`)}>Open inspection results &amp; decide</Button>
+          </div>
+        )}
+      </Step>
+
+      <Modal open={modal === "create"} onClose={() => setModal(null)} title="Register new shipment" subtitle={container ? `It will be assigned to ${container.container_number}.` : ""} size="max-w-2xl">
+        <ShipmentForm
+          onCancel={() => setModal(null)}
+          onCreated={(created) => {
+            setShipments((s) => [created, ...s]);
+            linkShipment(created.id, `Shipment ${created.shipment_ref}`);
           }}
         />
+      </Modal>
+
+      <Modal open={modal === "assign"} onClose={() => setModal(null)} title="Assign existing shipment" subtitle={container ? `To ${container.container_number}` : ""}>
+        <div className="space-y-4">
+          <Field label="Shipment" htmlFor="as">
+            <select id="as" className={inputClass} value={assignId} onChange={(e) => setAssignId(e.target.value)}>
+              <option value="">Select a shipment…</option>
+              {unassigned.map((s) => <option key={s.id} value={s.id}>{s.shipment_ref}</option>)}
+            </select>
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setModal(null)}>Cancel</Button>
+            <Button disabled={!assignId} loading={busy?.what === "assign"} onClick={() => linkShipment(assignId, "Shipment")}>Assign</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

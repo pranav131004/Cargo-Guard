@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_officer
 from app.database import get_db
 from app.models.models import InspectionHistory, Officer, Shipment
-from app.schemas.schemas import InspectionDecisionCreate, InspectionDecisionOut
+from app.schemas.schemas import InspectionCaseOut, InspectionDecisionCreate, InspectionDecisionOut
+from app.services.inspection_cases import list_cases
 
 router = APIRouter(tags=["history"])
 
@@ -31,6 +32,19 @@ def record_decision(
     db.commit()
     db.refresh(entry)
     return entry
+
+
+@router.get("/inspections/cases", response_model=list[InspectionCaseOut])
+def list_inspection_cases(
+    db: Session = Depends(get_db),
+    current_officer: Officer = Depends(get_current_officer),
+):
+    """
+    Every shipment as an inspection case with its workflow stage, container,
+    origin / destination scans and combined verdict (from the inspection
+    report). Newest first. Read-only.
+    """
+    return list_cases(db)
 
 
 @router.get("/history", response_model=list[InspectionDecisionOut])

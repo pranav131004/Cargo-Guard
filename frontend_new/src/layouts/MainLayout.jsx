@@ -53,11 +53,11 @@ function MainLayout() {
   }
 
   return (
-    <div className="relative min-h-screen bg-[#061426] text-white">
+    <div className="relative min-h-screen bg-[#061426] text-white print:bg-white">
 
       {/* FIXED FULL-SCREEN CARGO SHIP BACKGROUND */}
       <div
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden print:hidden"
         aria-hidden="true"
       >
         <img
@@ -74,29 +74,33 @@ function MainLayout() {
 
       {/* DARK OVERLAY - IMPROVES TEXT VISIBILITY */}
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-[#031225]/55"
+        className="pointer-events-none fixed inset-0 z-0 bg-[#031225]/55 print:hidden"
         aria-hidden="true"
       />
 
       {/* NAVY GRADIENT */}
       <div
-        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-[#041426]/35 via-[#041426]/20 to-[#041426]/45"
+        className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-[#041426]/35 via-[#041426]/20 to-[#041426]/45 print:hidden"
         aria-hidden="true"
       />
 
       {/* APPLICATION LAYOUT */}
       <div className="relative z-10 flex min-h-screen">
 
+        <div className="contents print:hidden">
         <Sidebar
           collapsed={sidebarCollapsed}
           onToggleCollapse={toggleSidebar}
           mobileOpen={mobileOpen}
           onCloseMobile={() => setMobileOpen(false)}
         />
+        </div>
 
         <div className="flex min-h-screen min-w-0 flex-1 flex-col">
 
-          <Navbar onOpenMenu={() => setMobileOpen(true)} />
+          <div className="print:hidden">
+            <Navbar onOpenMenu={() => setMobileOpen(true)} />
+          </div>
 
           <main className="relative min-h-0 flex-1 p-4 sm:p-6 lg:p-8">
             <PageTransition>

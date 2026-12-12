@@ -323,3 +323,39 @@ export const getContainerSensorReadings = (
 // Get Digital Twin state for a specific container
 export const getDigitalTwin = (containerId) =>
   apiRequest(`/containers/${containerId}/digital-twin`);
+
+// =====================================================
+// CONTAINERS: REGISTRATION, DEVICES, ASSIGNMENT
+// =====================================================
+
+// Containers with live status (devices ONLINE / STALE / OFFLINE, latest
+// reading, last known location, active shipment, inspection stage)
+export const listContainersWithStatus = () =>
+  apiRequest("/containers?include_status=true");
+
+export const createContainer = (container) =>
+  apiRequest("/containers", {
+    method: "POST",
+    body: JSON.stringify(container),
+  });
+
+export const registerIoTDevice = (device) =>
+  apiRequest("/containers/devices", {
+    method: "POST",
+    body: JSON.stringify(device),
+  });
+
+export const assignShipmentToContainer = (containerId, shipmentId) =>
+  apiRequest(`/containers/${containerId}/assign`, {
+    method: "POST",
+    body: JSON.stringify({ shipment_id: shipmentId }),
+  });
+
+export const releaseContainerShipment = (containerId) =>
+  apiRequest(`/containers/${containerId}/release`, { method: "POST" });
+
+// =====================================================
+// INSPECTION CASES (one per shipment)
+// =====================================================
+
+export const listInspectionCases = () => apiRequest("/inspections/cases");

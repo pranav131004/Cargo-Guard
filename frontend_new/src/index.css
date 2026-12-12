@@ -231,3 +231,19 @@ table tbody tr {
     scroll-behavior: auto !important;
   }
 }
+
+/* Print / Save as PDF (Inspection Results): light, readable report without
+   navigation, background image or buttons. */
+@media print {
+  @page { margin: 14mm; }
+  html, body { background: #fff !important; }
+  .print-report, .print-report * {
+    color: #0f172a !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    border-color: #cbd5e1 !important;
+  }
+  .print-report img { max-height: 90mm; object-fit: contain; }
+  .print-report > * { break-inside: avoid; }
+}

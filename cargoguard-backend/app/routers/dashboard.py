@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
@@ -6,7 +6,18 @@ from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_officer
 from app.database import get_db
-from app.models.models import Officer, RiskAssessment, Scan, Shipment
+from app.models.models import (
+    Container,
+    IoTDevice,
+    Officer,
+    RiskAssessment,
+    Scan,
+    SensorEvent,
+    Shipment,
+)
+from app.services.digital_twin import freshness
+from app.services.inspection_cases import CASE_STAGES, list_cases
+from app.services.sensor_event_store import REVIEW_UNREVIEWED, acknowledgements_for, review_status
 from app.schemas.schemas import DashboardSummary
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -44,10 +55,54 @@ def get_summary(
     for level in ["low", "medium", "high", "critical"]:
         risk_breakdown.setdefault(level, 0)
 
+    # Containers and devices (live status from last_seen, like the Digital Twin)
+    containers = db.query(Container.id, Container.container_number).all()
+    numbers = {c.id: c.container_number for c in containers}
+    now = datetime.now(timezone.utc)
+    devices = {"total": 0, "ONLINE": 0, "STALE": 0, "OFFLINE": 0}
+    for (last_seen,) in db.query(IoTDevice.last_seen_at).all():
+        devices["total"] += 1
+        devices[freshness(last_seen, now)] += 1
+
+    # Inspection cases (stage and combined verdict from the inspection report)
+    cases = list_cases(db)
+    stages = {stage: 0 for stage in CASE_STAGES}
+    verdicts = {"SAFE": 0, "SUSPICIOUS": 0, "MANUAL_INSPECTION": 0}
+    for case in cases:
+        stages[case["stage"]] = stages.get(case["stage"], 0) + 1
+        if case["destination_scan"] and case["verdict"] in verdicts:
+            verdicts[case["verdict"]] += 1
+
+    # Sensor events: newest across all containers, and unreviewed alerts
+    recent = db.query(SensorEvent).order_by(SensorEvent.started_at.desc()).limit(8).all()
+    alerts = db.query(SensorEvent).filter(SensorEvent.severity == "ALERT").all()
+    acks = acknowledgements_for(db, [e.id for e in recent] + [e.id for e in alerts])
+    recent_events = [{
+        "id": e.id,
+        "event_type": e.event_type,
+        "severity": e.severity,
+        "started_at": e.started_at,
+        "message": e.message,
+        "container_id": e.container_id,
+        "container_number": numbers.get(e.container_id),
+        "shipment_id": e.shipment_id,
+        "review_status": review_status(acks.get(e.id, [])),
+    } for e in recent]
+    unreviewed_alerts = sum(
+        1 for e in alerts if review_status(acks.get(e.id, [])) == REVIEW_UNREVIEWED
+    )
+
     return DashboardSummary(
         total_shipments=total_shipments,
         total_scans_today=total_scans_today,
         high_risk_count=high_risk_count,
         pending_review_count=pending_review_count,
         risk_breakdown=risk_breakdown,
+        processing_scans=pending_review_count,
+        containers_total=len(containers),
+        devices=devices,
+        inspection_stages=stages,
+        verdicts=verdicts,
+        unreviewed_alerts=unreviewed_alerts,
+        recent_events=recent_events,
     )

@@ -227,8 +227,19 @@ class DashboardSummary(BaseModel):
     total_shipments: int
     total_scans_today: int
     high_risk_count: int
+    # Scans still being processed (kept for compatibility; same as processing_scans)
     pending_review_count: int
+    # Per-scan risk assessments by level (not per shipment)
     risk_breakdown: dict
+
+    # Added for the container / inspection dashboard (all from the database)
+    processing_scans: int = 0
+    containers_total: int = 0
+    devices: dict = {}              # {"total", "ONLINE", "STALE", "OFFLINE"}
+    inspection_stages: dict = {}    # {stage: number of inspection cases}
+    verdicts: dict = {}             # combined verdicts of cases with a destination scan
+    unreviewed_alerts: int = 0      # ALERT sensor events with no officer review
+    recent_events: list = []        # newest sensor events, all containers
 
 
 # =====================================================
@@ -252,6 +263,31 @@ class ContainerOut(ContainerCreate):
 
     class Config:
         from_attributes = True
+
+
+class ContainerListOut(ContainerOut):
+    # Live status, only with GET /containers?include_status=true (else null)
+    live: Optional[dict] = None
+
+
+class InspectionCaseOut(BaseModel):
+    """One inspection case = one shipment (see services/inspection_cases.py)."""
+    shipment_id: uuid.UUID
+    shipment_ref: str
+    declared_contents: Optional[str] = None
+    created_at: datetime
+    container: Optional[dict] = None
+    assignment_active: bool
+    has_invoice: bool
+    lifecycle_status: str
+    stage: str
+    baseline_scan: Optional[dict] = None
+    destination_scan: Optional[dict] = None
+    verdict: Optional[str] = None
+    assessment_stage: Optional[str] = None
+    transit_event_count: int = 0
+    transit_reading_count: int = 0
+    latest_decision: Optional[dict] = None
 
 
 class ContainerAssignmentCreate(BaseModel):

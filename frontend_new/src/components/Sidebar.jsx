@@ -2,27 +2,11 @@
 import { NavLink } from "react-router-dom";
 import {
   ShieldCheck,
-  LayoutDashboard,
-  ScanSearch,
-  Package,
-  History,
-  HelpCircle,
-  Container,
   ChevronLeft,
   ChevronRight,
   X,
-  UserRound,
 } from "lucide-react";
-
-const navItems = [
-  { label: "Dashboard", icon: LayoutDashboard, to: "/" },
-  { label: "Analyze", icon: ScanSearch, to: "/analyze" },
-  { label: "Shipments", icon: Package, to: "/shipments" },
-  { label: "Smart Containers", icon: Container, to: "/containers" },
-  { label: "History", icon: History, to: "/history" },
-  { label: "Officer Profile", icon: UserRound, to: "/profile" },
-  { label: "Help", icon: HelpCircle, to: "/help" },
-];
+import { NAV_ITEMS as navItems } from "../utils/navigation";
 
 function Sidebar({
   collapsed = false,

@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Activity, AlertCircle, AlertTriangle, Box, CheckCircle2, Clock, Container,
   DoorClosed, DoorOpen, Droplets, Gauge, MapPin, RefreshCw, RotateCcw, Thermometer,
@@ -18,10 +19,13 @@ import {
   listContainers,
   listIoTDevices,
   listShipments,
+  assignShipmentToContainer,
+  registerIoTDevice,
 } from "../services/api";
 
 import { useToast } from "../context/ToastContext";
-import { PageHeader, Card, SectionHeader, Button, inputClass } from "../components/ui/Card";
+import { PageHeader, Card, SectionHeader, Button, Field, inputClass } from "../components/ui/Card";
+import Modal from "../components/ui/Modal";
 import { Badge, RiskBadge } from "../components/ui/Badge";
 import { EmptyState, ErrorState, InlineAlert } from "../components/ui/States";
 import LoadingSpinner from "../components/LoadingSpinner";
@@ -211,12 +215,92 @@ function DigitalTwinSection({ digitalTwin, scanLabel }) {
   );
 }
 
+// Register an ESP32 for this container (POST /containers/devices)
+function RegisterDeviceModal({ open, containerId, onClose, onDone }) {
+  const [deviceId, setDeviceId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!deviceId.trim()) return setError("Device ID is required.");
+    setSaving(true);
+    setError("");
+    try {
+      await registerIoTDevice({ device_id: deviceId.trim(), container_id: containerId, device_type: "ESP32" });
+      onDone(`Device ${deviceId.trim()} registered`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Register IoT device" subtitle="Link an ESP32 to this container">
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Device ID" required htmlFor="dev" hint="Must match DEVICE_ID in the ESP32 firmware settings (secrets.h).">
+          <input id="dev" className={inputClass} value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="e.g. ESP32-02" />
+        </Field>
+        {error && <p className="text-sm text-red-400">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={saving}>Register</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// Assign an existing shipment (POST /containers/{id}/assign)
+function AssignShipmentModal({ open, containerId, shipments, onClose, onDone }) {
+  const [shipmentId, setShipmentId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!shipmentId) return setError("Choose a shipment.");
+    setSaving(true);
+    setError("");
+    try {
+      await assignShipmentToContainer(containerId, shipmentId);
+      onDone("Shipment assigned to this container");
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Modal open={open} onClose={onClose} title="Assign shipment" subtitle="Readings and scans of this container are then linked to the shipment">
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Shipment" required htmlFor="ship" hint="To register a new shipment, use Analyze X-ray → Inspection case.">
+          <select id="ship" className={inputClass} value={shipmentId} onChange={(e) => setShipmentId(e.target.value)}>
+            <option value="">Select a shipment…</option>
+            {shipments.map((s) => (
+              <option key={s.id} value={s.id}>{s.shipment_ref}{s.declared_contents ? ` — ${s.declared_contents}` : ""}</option>
+            ))}
+          </select>
+        </Field>
+        {error && <p className="text-sm text-red-400">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={saving}>Assign</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 function ContainerMonitoring() {
   const toast = useToast();
+  const navigate = useNavigate();
+  // /containers/:id opens that container; /smart-container picks one
+  const { id: routeId } = useParams();
+  const [modal, setModal] = useState(null); // "device" | "assign" | null
 
   const [containers, setContainers] = useState([]);
   const [containersLoading, setContainersLoading] = useState(true);
   const [selectedId, setSelectedId] = useState(null);
+  const activeId = routeId || selectedId;
 
   const [container, setContainer] = useState(null);
   const [readings, setReadings] = useState([]);
@@ -297,6 +381,7 @@ function ContainerMonitoring() {
 
     const containerData = c.value;
     containerIdRef.current = containerId;
+    rememberContainer(containerId);
     setContainer(containerData);
     setError("");
     setTwinError("");
@@ -334,13 +419,13 @@ function ContainerMonitoring() {
   }, [toast]);
 
   useEffect(() => {
-    if (!selectedId) return undefined;
+    if (!activeId) return undefined;
 
-    Promise.resolve().then(() => loadMonitoringData(selectedId));
+    Promise.resolve().then(() => loadMonitoringData(activeId));
 
     // Background refresh: quiet (the toast is only for the Refresh button)
     const interval = setInterval(
-      () => loadMonitoringData(selectedId, false),
+      () => loadMonitoringData(activeId, false),
       REFRESH_MS
     );
 
@@ -348,18 +433,23 @@ function ContainerMonitoring() {
       clearInterval(interval);
       requestRef.current += 1;
     };
-  }, [selectedId, loadMonitoringData]);
+  }, [activeId, loadMonitoringData]);
 
   const manualRefresh = () => {
     setRefreshing(true);
-    loadMonitoringData(selectedId, true);
+    loadMonitoringData(activeId, true);
   };
 
   const switchContainer = (id) => {
     rememberContainer(id);
     setRefreshing(true);
-    setLoading(true);
-    setSelectedId(id);
+    navigate(`/containers/${id}`);
+  };
+
+  const actionDone = (message) => {
+    setModal(null);
+    toast.success(message);
+    loadMonitoringData(activeId);
   };
 
   const latest = readings[0] || null;
@@ -482,7 +572,7 @@ function ContainerMonitoring() {
           message={error}
           onRetry={() => {
             setLoading(true);
-            loadMonitoringData(selectedId, true);
+            loadMonitoringData(activeId, true);
           }}
         />
       </div>
@@ -493,13 +583,13 @@ function ContainerMonitoring() {
     <div className="mx-auto max-w-7xl space-y-6">
       <PageHeader
         icon={Container}
-        title="Smart Container Monitoring"
-        subtitle="Monitor container conditions, connected IoT devices and digital-twin status."
+        title="Smart Container"
+        subtitle="Live condition of the container during transport: sensors, device status and events."
         actions={
           <>
             {containers.length > 1 && (
               <select
-                value={selectedId || ""}
+                value={activeId || ""}
                 onChange={(e) => switchContainer(e.target.value)}
                 aria-label="Select container"
                 className={`${inputClass} w-52`}
@@ -562,14 +652,44 @@ function ContainerMonitoring() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="green">
-              {humanize(container?.status || "registered")}
-            </Badge>
-            <ConnectionPill status={containerStatus} />
+          <div className="flex flex-col items-start gap-3 md:items-end">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="green">
+                {humanize(container?.status || "registered")}
+              </Badge>
+              <ConnectionPill status={containerStatus} />
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {devices.length === 0 && (
+                <Button variant="secondary" onClick={() => setModal("device")}>Register device</Button>
+              )}
+              {!activeShipment && (
+                <Button variant="secondary" onClick={() => setModal("assign")}>Assign shipment</Button>
+              )}
+              <Link
+                to={`/analyze?container=${activeId}`}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-950/20 transition hover:bg-blue-500"
+              >
+                {activeShipment ? "Open inspection" : "Start inspection"}
+              </Link>
+            </div>
           </div>
         </div>
       </Card>
+
+      <RegisterDeviceModal
+        open={modal === "device"}
+        containerId={activeId}
+        onClose={() => setModal(null)}
+        onDone={actionDone}
+      />
+      <AssignShipmentModal
+        open={modal === "assign"}
+        containerId={activeId}
+        shipments={shipments}
+        onClose={() => setModal(null)}
+        onDone={actionDone}
+      />
 
       <DigitalTwinSection
         digitalTwin={digitalTwin}
@@ -705,33 +825,42 @@ function ContainerMonitoring() {
         )}
       </Card>
 
-      {(digitalTwin?.recent_events || []).length > 0 && (
-        <Card>
-          <SectionHeader
-            icon={AlertTriangle}
-            title="Recent sensor events"
-            subtitle="Alerts detected from this container's readings"
-          />
+      <Card>
+        <SectionHeader
+          icon={AlertTriangle}
+          title="Container event history"
+          subtitle="Events detected from this container's readings (door, vibration, tilt, temperature, data gaps)"
+        />
+        {(digitalTwin?.recent_events || []).length === 0 ? (
+          <p className="text-sm text-slate-400">
+            No sensor events recorded for this container. A missing reading is shown as a data gap,
+            never as suspicious activity by itself.
+          </p>
+        ) : (
           <div className="space-y-2">
-            {digitalTwin.recent_events.slice(0, 5).map((e) => (
+            {digitalTwin.recent_events.map((e) => (
               <div
                 key={e.id}
                 className="flex flex-col gap-1 rounded-xl border border-slate-700 bg-slate-950/50 p-3 text-sm sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={e.severity === "ALERT" ? "red" : "amber"}>{e.severity}</Badge>
                   <span className="font-semibold text-slate-100">{humanize(e.event_type)}</span>
                   <span className="text-slate-400">{e.message}</span>
                 </div>
                 <span className="whitespace-nowrap text-xs text-slate-500">
                   {formatDateTime(e.started_at)}
+                  {e.ended_at ? ` → ${formatDateTime(e.ended_at)}` : " (ongoing)"}
                   {e.review_status ? ` · ${humanize(e.review_status).toLowerCase()}` : ""}
                 </span>
               </div>
             ))}
+            <p className="pt-1 text-xs text-slate-500">
+              Newest {digitalTwin.recent_events.length} events. Events are reviewed in the inspection results of their shipment.
+            </p>
           </div>
-        </Card>
-      )}
+        )}
+      </Card>
 
       <Card>
         <SectionHeader
@@ -919,10 +1048,11 @@ function ContainerMonitoring() {
           />
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table className="w-full min-w-[1040px] text-left text-sm">
               <thead className="bg-slate-950/70 text-xs uppercase tracking-wide text-slate-400">
                 <tr>
-                  <th className="px-5 py-3 font-semibold">Time</th>
+                  <th className="px-5 py-3 font-semibold">Device time</th>
+                  <th className="px-5 py-3 font-semibold">Received (server)</th>
                   <th className="px-5 py-3 font-semibold">Temperature</th>
                   <th className="px-5 py-3 font-semibold">Humidity</th>
                   <th className="px-5 py-3 font-semibold">Door</th>
@@ -938,6 +1068,9 @@ function ContainerMonitoring() {
                   <tr key={x.id} className="transition hover:bg-slate-800/40">
                     <td className="whitespace-nowrap px-5 py-3.5 text-slate-400">
                       {formatDateTime(x.recorded_at)}
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-3.5 text-slate-500">
+                      {formatDateTime(x.created_at)}
                     </td>
                     <td className="px-5 py-3.5 font-medium text-slate-200">
                       {fmt(x.temperature_c, 1)} °C

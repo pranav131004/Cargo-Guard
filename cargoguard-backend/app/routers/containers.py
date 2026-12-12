@@ -2,11 +2,12 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_officer
+from app.services.container_status import container_statuses
 from app.services.digital_twin import build_live_view
 from app.database import get_db
 
@@ -21,6 +22,7 @@ from app.models.models import (
 
 from app.schemas.schemas import (
     ContainerCreate,
+    ContainerListOut,
     ContainerOut,
     ContainerDetailOut,
     ContainerAssignmentCreate,
@@ -90,16 +92,28 @@ def create_container(
 # LIST ALL CONTAINERS
 # =====================================================
 
-@router.get("", response_model=list[ContainerOut])
+@router.get("", response_model=list[ContainerListOut])
 def list_containers(
+    include_status: bool = Query(
+        False,
+        description="Add each container's live status (devices ONLINE / STALE / OFFLINE, "
+                    "latest reading, last known location, active shipment, inspection stage)",
+    ),
     db: Session = Depends(get_db),
     current_officer: Officer = Depends(get_current_officer),
 ):
-    return (
+    containers = (
         db.query(Container)
         .order_by(Container.created_at.desc())
         .all()
     )
+    if not include_status:
+        return containers
+    live = container_statuses(db, containers)
+    return [
+        {**ContainerOut.model_validate(c).model_dump(), "live": live.get(c.id)}
+        for c in containers
+    ]
 
 
 # =====================================================
