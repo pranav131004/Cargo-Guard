@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     # Detect and store sensor events after every new reading
     # (POST /shipments/{id}/sensor-events/process does the same on demand).
     sensor_events_auto_process: bool = True
+    # ...but at most once per shipment in this many seconds, because each run
+    # reads all of the shipment's readings. A reading that opens or closes the
+    # door is always processed at once. 0 = after every reading.
+    sensor_events_min_interval_seconds: float = 30.0
 
     # Raw MPU6050 processing (app/services/sensor_imu.py). Accelerometer in
     # m/s^2. These are STARTING POINTS: calibrate them with your own
@@ -104,6 +108,13 @@ class Settings(BaseSettings):
     device_offline_seconds: int = 300
     # Sensor events shown in GET /containers/{id}/digital-twin
     digital_twin_recent_events: int = 10
+
+    # Database connections this backend may hold (PostgreSQL only). Keep
+    # pool + overflow below the Supabase pooler limit (15 in session mode), so
+    # another client or a reloading server still finds a free connection.
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_pool_timeout_seconds: int = 30
 
     # Combined lifecycle assessment (GET /shipments/{id}/inspection-report):
     # baseline vs destination SSIM similarity (%) below this is an X-ray change.

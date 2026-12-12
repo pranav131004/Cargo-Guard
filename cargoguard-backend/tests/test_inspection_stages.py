@@ -57,12 +57,45 @@ def _matches(obj, crit):
         return actual != expected
     if op is operators.in_op:
         return actual in list(expected)
+    compare = {operators.lt: lambda a, b: a < b, operators.le: lambda a, b: a <= b,
+               operators.gt: lambda a, b: a > b, operators.ge: lambda a, b: a >= b}
+    if op in compare:
+        return actual is not None and compare[op](actual, expected)
     raise NotImplementedError(f"operator {op} not supported by FakeSession")
 
 
 class FakeQuery:
-    def __init__(self, rows):
+    """
+    Whole rows (query(Model)) or, for column queries (query(Model.col,
+    func.count(Model.id))), tuples of values, optionally grouped (group_by).
+    """
+
+    def __init__(self, rows, entities=None):
         self.rows = list(rows)
+        self.entities = entities
+        self.group = None
+
+    def group_by(self, *columns):
+        self.group = columns
+        return self
+
+    def _project(self, rows):
+        if self.entities is None:
+            return list(rows)
+        if self.group:
+            groups = {}
+            for r in rows:
+                groups.setdefault(tuple(_value(r, c) for c in self.group), []).append(r)
+            buckets = list(groups.values())
+        else:
+            buckets = [[r] for r in rows]
+        out = []
+        for bucket in buckets:
+            out.append(tuple(
+                len(bucket) if getattr(e, "name", None) == "count" else _value(bucket[0], e)
+                for e in self.entities
+            ))
+        return out
 
     def filter(self, *criteria):
         for crit in criteria:
@@ -77,10 +110,11 @@ class FakeQuery:
         return self
 
     def first(self):
-        return self.rows[0] if self.rows else None
+        rows = self._project(self.rows)
+        return rows[0] if rows else None
 
     def all(self):
-        return list(self.rows)
+        return self._project(self.rows)
 
 
 class FakeSession:
@@ -88,8 +122,12 @@ class FakeSession:
         self.rows = list(rows)
         self.clock = T0 + timedelta(days=1)
 
-    def query(self, model):
-        return FakeQuery(r for r in self.rows if isinstance(r, model))
+    def query(self, *entities):
+        first = entities[0]
+        if isinstance(first, type):  # query(Model): whole rows
+            return FakeQuery(r for r in self.rows if isinstance(r, first))
+        model = first.class_  # query(Model.col, ...): columns of that model
+        return FakeQuery((r for r in self.rows if isinstance(r, model)), entities)
 
     def add(self, obj):
         # Like the real DB: a new row gets its uuid default when saved

@@ -43,7 +43,7 @@ from app.services.detection_diff import (
     PERSISTENT,
     compute_detection_diff,
 )
-from app.services.inspection_report import build_inspection_report
+from app.services.inspection_report import build_inspection_report, reading_counts_in_window
 from app.services.inspection_stages import STAGE_DESTINATION, find_baseline_scan
 from app.services.sensor_event_store import (
     ACK_AUTHORISED,
@@ -193,7 +193,7 @@ def get_sensor_events(
     start = baseline.uploaded_at if baseline else None
     end = destination.uploaded_at if destination else None
 
-    readings = db.query(SensorReading).filter(SensorReading.shipment_id == shipment_id).all()
+    reading_count = sum(reading_counts_in_window(db, shipment_id, start, end).values())
     rows = (
         db.query(SensorEvent)
         .filter(SensorEvent.shipment_id == shipment_id)
@@ -205,14 +205,14 @@ def get_sensor_events(
     in_transit = [e for e in events if e.in_transit_window]
 
     return SensorEventsOut(
-        status=_window_status(len(in_window(readings, start, end)), in_transit),
+        status=_window_status(reading_count, in_transit),
         window=TransitWindowOut(
             start=start,
             end=end,
             start_source="baseline_scan" if baseline else "none",
             end_source="destination_scan" if destination else "now",
         ),
-        reading_count=len(in_window(readings, start, end)),
+        reading_count=reading_count,
         events=events,
         counts=count_by_type(in_transit),
         unreviewed_count=sum(e.review_status == "UNREVIEWED" for e in in_transit),

@@ -11,6 +11,7 @@ upload time are shown unchanged next to the combined recommendation.
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -144,6 +145,39 @@ def _timeline(shipment, invoice, baseline, destination, readings_in_window,
     ]
 
 
+def _window_filter(query, start: Optional[datetime], end: Optional[datetime]):
+    """Same window as sensor_events.in_window: start <= recorded_at <= end."""
+    if start is not None:
+        query = query.filter(SensorReading.recorded_at >= start)
+    if end is not None:
+        query = query.filter(SensorReading.recorded_at <= end)
+    return query
+
+
+def reading_counts_in_window(
+    db: Session, shipment_id, start: Optional[datetime], end: Optional[datetime]
+) -> Dict[str, int]:
+    """
+    Number of the shipment's readings in the window, per data source.
+    Counted by the database: a shipment can hold hundreds of thousands of
+    readings (one per second), far too many to load for a count.
+    """
+    query = db.query(SensorReading.data_source, func.count(SensorReading.id)).filter(
+        SensorReading.shipment_id == shipment_id
+    )
+    rows = _window_filter(query, start, end).group_by(SensorReading.data_source).all()
+    counts: Dict[str, int] = {}
+    for source, count in rows:
+        key = source or "unknown"
+        counts[key] = counts.get(key, 0) + int(count)
+    return counts
+
+
+def has_readings_since(db: Session, shipment_id, start: Optional[datetime]) -> bool:
+    query = db.query(SensorReading.id).filter(SensorReading.shipment_id == shipment_id)
+    return _window_filter(query, start, None).first() is not None
+
+
 def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
     baseline = find_baseline_scan(db, shipment.id)
     destination = latest_destination_scan(db, shipment.id)
@@ -167,12 +201,9 @@ def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
     # Transit window and sensors
     start = baseline.uploaded_at if baseline else None
     end = destination.uploaded_at if destination else None
-    readings = db.query(SensorReading).filter(SensorReading.shipment_id == shipment.id).all()
-    window_readings = in_window(readings, start, end)
-    sources: Dict[str, int] = {}
-    for r in window_readings:
-        sources[r.data_source or "unknown"] = sources.get(r.data_source or "unknown", 0) + 1
-    after_baseline = in_window(readings, start, None) if baseline else []
+    sources = reading_counts_in_window(db, shipment.id, start, end)
+    window_reading_count = sum(sources.values())
+    after_baseline = has_readings_since(db, shipment.id, start) if baseline else False
 
     events = (
         db.query(SensorEvent)
@@ -218,7 +249,7 @@ def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
         destination_detections=dest_section["detections"] if dest_section else None,
         ssim=dest_section["ssim_comparison"] if dest_section else None,
         diff_rows=diff_rows,
-        sensor_reading_count=len(window_readings),
+        sensor_reading_count=window_reading_count,
         sensor_sources=sources,
         sensor_events=transit_events,
         has_registered_device=(
@@ -239,7 +270,7 @@ def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
             if container else None
         ),
         "lifecycle_status": _lifecycle_status(baseline, destination, after_baseline, decisions),
-        "timeline": _timeline(shipment, invoice, baseline, destination, len(window_readings),
+        "timeline": _timeline(shipment, invoice, baseline, destination, window_reading_count,
                               assessment, decisions),
         "invoice": invoice,
         "baseline": base_section,
@@ -248,7 +279,7 @@ def build_inspection_report(db: Session, shipment: Shipment) -> Dict[str, Any]:
         "sensors": {
             "window_start": start,
             "window_end": end,
-            "reading_count": len(window_readings),
+            "reading_count": window_reading_count,
             "data_sources": sources,
             "events": event_dicts,
             "counts": count_by_type(transit_events),

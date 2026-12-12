@@ -157,7 +157,7 @@ def create_sensor_reading(
 
     # 8. Store any new sensor events (best effort, never fails the request)
     if settings.sensor_events_auto_process:
-        process_after_reading(db, shipment.id)
+        process_after_reading(db, shipment.id, reading)
         db.refresh(reading)
 
     return reading
@@ -377,6 +377,6 @@ def create_device_reading(
 
     # Store any new sensor events (best effort, never fails the request)
     if settings.sensor_events_auto_process:
-        process_after_reading(db, assignment.shipment_id)
+        process_after_reading(db, assignment.shipment_id, reading)
 
     return out

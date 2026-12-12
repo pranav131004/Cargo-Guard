@@ -13,6 +13,8 @@ Event generation is safe to retry:
   evidence is never rewritten.
 """
 import logging
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -20,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.models import SensorEvent, SensorEventAcknowledgement, SensorReading
 from app.services.inspection_stages import resolve_container_id
 from app.services.sensor_events import DOOR_OPEN, SensorLimits, detect_events
@@ -167,9 +170,54 @@ def process_shipment_events(
     }
 
 
-def process_after_reading(db: Session, shipment_id: uuid.UUID) -> None:
-    """Best effort after a new reading is saved. Never raises."""
+# Last automatic run per shipment (time.monotonic()), for the throttle below
+_last_auto_run: Dict[uuid.UUID, float] = {}
+_last_auto_run_lock = threading.Lock()
+
+
+def _door_changed(db: Session, shipment_id: uuid.UUID, reading: Any) -> bool:
+    """True if this reading opens or closes the door (vs the previous reading)."""
+    if reading is None or getattr(reading, "door_open", None) is None:
+        return False
+    previous = (
+        db.query(SensorReading.door_open)
+        .filter(
+            SensorReading.shipment_id == shipment_id,
+            SensorReading.recorded_at < reading.recorded_at,
+            SensorReading.door_open.isnot(None),
+        )
+        .order_by(SensorReading.recorded_at.desc())
+        .first()
+    )
+    if previous is None:
+        return bool(reading.door_open)
+    return bool(previous[0]) != bool(reading.door_open)
+
+
+def _claim_auto_run(shipment_id: uuid.UUID, force: bool) -> bool:
+    """Record a run and return True, unless one ran less than the interval ago."""
+    interval = float(settings.sensor_events_min_interval_seconds or 0)
+    now = time.monotonic()
+    with _last_auto_run_lock:
+        last = _last_auto_run.get(shipment_id)
+        if not force and interval > 0 and last is not None and now - last < interval:
+            return False
+        _last_auto_run[shipment_id] = now
+        return True
+
+
+def process_after_reading(db: Session, shipment_id: uuid.UUID, reading: Any = None) -> None:
+    """
+    Best effort after a new reading is saved. Never raises.
+
+    Each run reads ALL of the shipment's readings, so it runs at most once per
+    shipment every SENSOR_EVENTS_MIN_INTERVAL_SECONDS. A skipped reading is
+    included in the next run (the next reading after the interval). A reading
+    that opens or closes the door is processed at once.
+    """
     try:
+        if not _claim_auto_run(shipment_id, force=_door_changed(db, shipment_id, reading)):
+            return
         process_shipment_events(db, shipment_id)
     except Exception:  # noqa: BLE001 - must never break sensor ingest
         logger.exception("Sensor event processing failed for shipment %s", shipment_id)
